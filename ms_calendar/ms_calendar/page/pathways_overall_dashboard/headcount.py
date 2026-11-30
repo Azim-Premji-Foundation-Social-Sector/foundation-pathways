@@ -51,6 +51,7 @@ from ms_calendar.ms_calendar.page.pathways_overall_dashboard.pathways_overall_da
     STATUS_DECLINED,
     TALLY_GROUPS,
     _can_prog,
+    _statuses,
     _tally,
     _col,
     _list,
@@ -79,7 +80,19 @@ MEASURE_KEYS = [m[0] for m in MEASURES]
 # split like the dashboard's top row (same _tally rule), so the six add up to Total.
 TALLY_COLS = [("t_" + k, "Total " + label) for k, label, *_ in TALLY_GROUPS]
 TALLY_KEYS = [k for k, _ in TALLY_COLS]
-COUNT_KEYS = MEASURE_KEYS + ["applicants"] + TALLY_KEYS
+
+# "Offers" columns of the same table (2026-11-27). They are NOT part of the six-way
+# split above: Offer Accepted overlaps Offer Process + Joined, Offer Declined is inside Reject.
+OFFER_COLS = [
+    ("o_accepted", "Offer Accepted", STATUS["reach_accepted"],
+     "Accepted the offer: onboarding now, joined, or accepted and later did not join."),
+    ("o_declined", "Offer Declined", _statuses("offer_declined"),
+     "Declined the offer (Application Status \"Offer Declined\" today)."),
+]
+OFFER_KEYS = [c[0] for c in OFFER_COLS]
+# Every status-list count summed in SQL: the plan table's measures + the offer columns.
+SQL_MEASURES = MEASURES + [(k, label, sts) for k, label, sts, _ in OFFER_COLS]
+COUNT_KEYS = MEASURE_KEYS + ["applicants"] + TALLY_KEYS + OFFER_KEYS
 
 
 def _available():
@@ -222,7 +235,7 @@ def get_headcount(fy=None, units=None, depts=None, refresh=0):
     fy = fy if fy in _years() else default_fy(allowed)
     want_units = [u for u in _list(units) if u in allowed] or allowed
     want_depts = {_key(d) for d in _list(depts)}
-    key = "pathways_overall:headcount:v5:" + hashlib.sha1(frappe.as_json(
+    key = "pathways_overall:headcount:v7:" + hashlib.sha1(frappe.as_json(
         [frappe.session.user, fy, want_units, sorted(want_depts)]).encode()).hexdigest()
     if not cint(refresh):
         hit = frappe.cache.get_value(key)
@@ -250,7 +263,7 @@ def get_headcount(fy=None, units=None, depts=None, refresh=0):
             de, re_, has_dept = _exprs(pg)
             w, p = pg.where(include_stage=False)
             sums = []
-            for i, (m, _, statuses) in enumerate(MEASURES):
+            for i, (m, _, statuses) in enumerate(SQL_MEASURES):
                 sts = statuses.get(pg.key) or []
                 if sts:
                     p[f"hcm{i}"] = tuple(sts)
@@ -265,7 +278,7 @@ def get_headcount(fy=None, units=None, depts=None, refresh=0):
                     f"FROM ({pg.reg_sql}) r WHERE {w} GROUP BY hcd, hcr, hcs", p, as_dict=True):
                 kd = matcher.match(g.hcd, g.hcr)
                 target = dmap[kd] if kd else none
-                for m in MEASURE_KEYS:
+                for m in MEASURE_KEYS + OFFER_KEYS:
                     target[m] += cint(g[m])
                 target["applicants"] += cint(g.n)
                 target["t_" + _tally(g.hcs)] += cint(g.n)
@@ -315,6 +328,7 @@ def get_headcount(fy=None, units=None, depts=None, refresh=0):
         "can_create": bool(frappe.has_permission("Headcount Plan", "create")),
         "measures": [{"key": k, "label": label} for k, label, _ in MEASURES],
         "tally_cols": [{"key": k, "label": label, "desc": g[3]} for (k, label), g in zip(TALLY_COLS, TALLY_GROUPS)],
+        "offer_cols": [{"key": k, "label": label, "desc": desc} for k, label, _, desc in OFFER_COLS],
         "generated_at": frappe.utils.now(),
     }
     frappe.cache.set_value(key, out, expires_in_sec=CACHE_SECONDS)
@@ -343,7 +357,7 @@ def apply_hc(progs, hc):
     want = {_key(d) for d in _list(hc.get("depts"))}
     if part == "dept":
         want = {_key(hc.get("dept"))}
-    statuses = dict((k, s) for k, _, s in MEASURES).get(measure)
+    statuses = dict((k, s) for k, _, s in SQL_MEASURES).get(measure)
     plans = _plans(fy, units)
     start, end = fy_dates(fy)
     by_prog = {UNIT_PROG[u]["key"]: u for u in units if u in UNIT_PROG}
@@ -366,7 +380,7 @@ def apply_hc(progs, hc):
         pg.f = _parse_filters(programs=[pg.key], from_date=str(start), to_date=str(end))
         pg.stages = []
         pg.hc_cond = cond
-        if statuses is not None:          # offers / declines / joined
+        if statuses is not None:          # offers / declines / joined / offer accepted / offer declined
             pg.rej_statuses = list(statuses.get(pg.key) or [])
         elif measure == "applicants":     # everyone on this line
             pg.rej_statuses = None
@@ -567,10 +581,15 @@ def download_headcount_xlsx(fy=None, units=None, depts=None, sheet=None):
     ws2 = wb.create_sheet(f"Applicants {fy}"[:31])
     C0 = 4                                            # first number column (D = HC Plan)
     hcol = get_column_letter(C0)
-    cols2 = (["", "Unit / Department", "Roles", f"HC Plan {fy}", "Total Applicants"] + [label for _, label in TALLY_COLS]
+    # 2026-11-27 (user): no Total Offer Process column; Total Joined last, after the two offer columns.
+    app_tally = [(k, label) for k, label in TALLY_COLS if k not in ("t_offer", "t_joined")]
+    joined_col = [(k, label) for k, label in TALLY_COLS if k == "t_joined"]
+    app_cols = app_tally + [(c[0], c[1]) for c in OFFER_COLS] + joined_col
+    cols2 = (["", "Unit / Department", "Roles", f"HC Plan {fy}", "Total Applicants"] + [label for _, label in app_cols]
              + ["Pending (HC Plan − Joined)"])
     pc = len(cols2)                                   # Pending column (last)
-    pcol, jcol = get_column_letter(pc), get_column_letter(pc - 1)
+    pcol = get_column_letter(pc)
+    jcol = get_column_letter(pc - 1)                  # Total Joined (just before Pending)
     nc = len(cols2)
     last2 = get_column_letter(nc)
     ws2.merge_cells(f"A1:{last2}1")
@@ -592,7 +611,7 @@ def download_headcount_xlsx(fy=None, units=None, depts=None, sheet=None):
             cell.fill = fill
         return cell
 
-    keys2 = ["hc", "applicants"] + TALLY_KEYS        # columns D …
+    keys2 = ["hc", "applicants"] + [k for k, _ in app_cols]   # columns D …
     r = 3
     unit_rows2 = []
     for n, u in enumerate(h["units"], 1):
@@ -641,9 +660,11 @@ def download_headcount_xlsx(fy=None, units=None, depts=None, sheet=None):
         f"Total Applicants = applicants whose application date is between "
         f"{frappe.utils.formatdate(h['from_date'], 'dd-MM-yyyy')} and {frappe.utils.formatdate(h['to_date'], 'dd-MM-yyyy')}, "
         "counted once, under their department (same rule as the Summary sheet).",
-        "The six card columns split Total Applicants by Application Status today, exactly like the top cards of the "
-        "Pathways Overall Dashboard — so New + Select + Reject + In Process + Offer Process + Joined = Total Applicants.",
-    ] + [f"{label}: {g[3]}" for (_, label), g in zip(TALLY_COLS, TALLY_GROUPS)] + [
+        "New / Select / Reject / In Process / Total Joined use Application Status today, exactly like the top cards of "
+        "the Pathways Overall Dashboard. Applicants in the offer process (documents → onboarding, not joined yet) have "
+        "no column of their own.",
+    ] + [f"{label}: {g[3]}" for (k, label), g in zip(TALLY_COLS, TALLY_GROUPS) if k != "t_offer"] + [
+        f"{label}: {desc}" for _, label, _, desc in OFFER_COLS] + [
         "Pending = HC Plan − Total Joined for each department (never below 0), so a department that joined more "
         "than planned does not hide another one's gap. A unit's Pending is the sum of its departments.",
         "Roles = the roles under each department, from its Headcount Plan row and the unit's Job Openings.",
@@ -655,7 +676,7 @@ def download_headcount_xlsx(fy=None, units=None, depts=None, sheet=None):
         c.font, c.alignment = f_note, Alignment(wrap_text=True, vertical="top")
         ws2.row_dimensions[r].height = 24
         r += 1
-    for c, w in enumerate([5, 34, 44, 11, 12] + [13] * len(TALLY_KEYS) + [14], 1):
+    for c, w in enumerate([5, 34, 44, 11, 12] + [13] * len(app_cols) + [14], 1):
         ws2.column_dimensions[get_column_letter(c)].width = w
     ws2.freeze_panes = "C3"
     ws2.print_title_rows = "1:2"

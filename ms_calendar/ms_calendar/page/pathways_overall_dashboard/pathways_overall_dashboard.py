@@ -115,8 +115,58 @@ PROGRAMS = [
         "interview": "Interview Schedule", "mode": "interview_mode",
         "feedback": ["Feedback Form One"],
     },
+    {
+        # Enablers (2026-11-27): Enablers Registration Form also holds the Finance
+        # Fellowship applicants (department "Finance Fellowship"), so both show here.
+        "key": "Enablers", "unit_label": "Enablers",
+        "reg": "Enablers Registration Form",
+        "roles": ["Enablers Recruiter", "Finance Fellowship Recruiter"],
+        "title": "full_name", "email": "email_address", "phone": "phone_number",
+        "role": "role", "status": "application_status",
+        "unit": "unit", "subunit": "department", "location": "location", "job_code": None,
+        "app_date": "application_date",
+        "app": None,
+        "gender": "gender", "source": "opportunity",
+        "home_state": "state", "dob": "date_of_birth", "age": "age",
+        "decline_reason": "offer_decline_reason", "reject_reason": "reason_for_regret",
+        "interview": "Enablers Interview Schedule", "mode": "interview_mode",
+        # Its schedule names some fields differently: dashboard name → field on the form.
+        "iv_fields": {"applicants_name": "applicant_name", "interviewer_name": "interviewer_names"},
+        "iv_cancel": ("status", "Cancelled"),     # cancelled = status "Cancelled" (no is_cancelled check)
+        "feedback": ["Enablers Feedback Form", "Finance Fellowship Feedback Form"],
+        "fb_link": "application_id",              # feedback / extra forms link the applicant here
+        "extra_forms": ["Enablers Document Collection", "Enablers Reference Check"],
+    },
 ]
 PROGRAM_KEYS = [p["key"] for p in PROGRAMS]
+
+
+def _fb_link(cfg):
+    """Field on a feedback / extra form that links back to the registration."""
+    return cfg.get("fb_link") or "applicant_id"
+
+
+def _iv_rows(cfg, name, fields, order_by, limit):
+    """
+    One applicant's interview schedules, with fields under the dashboard's
+    names (applicants_name, interviewer_name, is_cancelled) whatever the
+    schedule form calls them (see iv_fields / iv_cancel in PROGRAMS).
+    """
+    dt = cfg["interview"]
+    im, m, cs = frappe.get_meta(dt), cfg.get("iv_fields") or {}, cfg.get("iv_cancel")
+    src = {}
+    for f in fields:
+        s = cs[0] if cs and f == "is_cancelled" else m.get(f, f)
+        if f in ("name", "creation", "owner") or im.has_field(s):
+            src[f] = s
+    out = []
+    for r in frappe.get_list(dt, filters={"application_id": name}, fields=list(dict.fromkeys(src.values())),
+                             order_by=order_by, limit_page_length=limit):
+        d = frappe._dict({f: r.get(s) for f, s in src.items()})
+        if cs and "is_cancelled" in src:
+            d.is_cancelled = 1 if r.get(cs[0]) == cs[1] else 0
+        out.append(d)
+    return out
 
 # Feedback forms don't agree on field names — first one present wins.
 _RESULT_FIELDS = ("interview_status", "interview_result", "recommendation", "select_regret", "status")
@@ -126,7 +176,9 @@ _OFFER = {"offer", "offered", "offer accepted", "joined", "pre joining", "docume
           "document verification pass", "it team", "compensation due", "compensation approved",
           "offer sent", "offer not sent", "addendum accepted", "pre-join form submitted", "it email sent",
           "it email not sent",
-          "erp id created", "erp id not created"}
+          "erp id created", "erp id not created",
+          # Enablers (2026-11-27)
+          "documents received", "reference check", "documents verified", "salary fitment done", "offer released"}
 _CLOSED = {"not selected", "offer declined", "document verification fail", "blocklisted",
            "blocklist", "duplicated", "addendum declined", "not joined",
            # cloud check 2026-11-26: these end the journey too (Field / Health options)
@@ -218,9 +270,9 @@ def _select_group(status):
         return "cv_sel"
     if "test" in s or "correction" in s:
         return "test_sel" if sel else "test"
-    if "recruiter" in s:
+    if "recruiter" in s or s == "scheduled":   # Enablers "Scheduled" = recruiter round scheduled
         return "rec_sel" if sel else "recruiter"
-    if "document" in s or "fitment" in s:
+    if "document" in s or "fitment" in s or s == "reference check":
         return "docs"
     if "compensation" in s:
         return "comp"
@@ -397,6 +449,30 @@ STATUS = {
     "erp_not_created": {p: ["ERP ID Not Created"] for p in PROGRAM_KEYS},
 }
 
+# Enablers (2026-11-27) — its own status list (Recruiter → Functional → Final round;
+# the old "- R2 / R3 / R4" names are still allowed on the form, counted as final rounds
+# like Health's). There is no CV Reject / Test status on this form.
+_EN_FINAL = ["Final Round", "Final Round Select", "Shortlist - R2", "Round 2 Scheduled", "Shortlist - R3",
+             "Round 3 Scheduled", "Shortlist - R4", "Round 4 Scheduled"]
+_EN_RESULTS = ["Recruiter Round Select", "Recruiter Round Reject", "Functional Round Select",
+               "Functional Round Reject", "Final Round Select", "Final Round Reject"] + [
+    f"{r} - R{n}" for n in (2, 3, 4) for r in ("Shortlist", "On hold", "Regret")]
+for _k, _v in {
+    "cv_shortlist": ["CV Shortlist"],
+    "recruiter": ["Recruiter Round", "Scheduled", "Recruiter Round Select", "Application Form Received"],
+    "functional": ["Functional Round", "Functional Round Select"],
+    "leadership": _EN_FINAL,
+    "fb_pending": ["Recruiter Round", "Scheduled", "Functional Round", "Final Round", "Round 2 Scheduled",
+                   "Round 3 Scheduled", "Round 4 Scheduled"],
+    "fb_done": _EN_RESULTS,
+    "doc_collection": ["Document Collection", "Documents Received", "Reference Check", "Documents Verified"],
+    "fitment": ["Fitment Stage", "Salary Fitment Done"],
+    "offer_sent": ["Offer Released"],
+    "offer_accepted": ["Offer Accepted"],
+    "offer_declined": ["Offer Declined"],
+}.items():
+    STATUS[_k]["Enablers"] = _v
+
 
 # ── headline funnel: "reached this step or beyond" ─────────────────────────
 #
@@ -427,6 +503,8 @@ _LEADER_DONE = {
     "Health": ["Regret - R2", "Regret - R3", "On hold - R2", "On hold - R3"],
     "Philanthropy": ["Round 2 Reject", "Round 3 Reject", "Round 4 Reject", "Final Round Reject"],
     "Scholarship": ["Reject - Round 2"],
+    "Enablers": ["Final Round Reject", "Regret - R2", "Regret - R3", "Regret - R4", "On hold - R2", "On hold - R3",
+                 "On hold - R4"],
 }
 # Past CV screening but not in any board list (test in progress / no-show).
 _CV_DONE = {
@@ -972,24 +1050,41 @@ class _Prog:
         dt = self.cfg["interview"]
         if not _can_read(dt):
             return None, set()
-        return _scoped(dt, ["name", "creation", "application_id", "applicants_name", "interview_date",
-                            "start_time", "interview_round", self.cfg["mode"], "interviewer_name",
-                            "is_cancelled", "role"])
+        want = ["name", "creation", "application_id", "applicants_name", "interview_date", "start_time",
+                "interview_round", self.cfg["mode"], "interviewer_name", "is_cancelled", "role"]
+        m, cs = self.cfg.get("iv_fields") or {}, self.cfg.get("iv_cancel")
+        if not m and not cs:
+            return _scoped(dt, want)
+        # Forms with other field names (Enablers): rename them to the dashboard's names.
+        sql, present = _scoped(dt, [m.get(f, f) for f in want] + ([cs[0]] if cs else []))
+        cols, out = [], set()
+        for f in want:
+            if f == "is_cancelled" and cs:
+                if cs[0] in present:
+                    cols.append(f"IF(x.`{cs[0]}` = {_q(cs[1])}, 1, 0) AS `is_cancelled`")
+                    out.add(f)
+                continue
+            s = m.get(f, f)
+            if s in present:
+                cols.append(f"x.`{s}` AS `{f}`")
+                out.add(f)
+        return f"SELECT {', '.join(cols)} FROM ({sql}) x", out
 
     def feedback_union(self):
         """UNION ALL of every readable feedback form → (dt, name, applicant_id, creation, result, by_)."""
         parts = []
+        link = _fb_link(self.cfg)
         for dt in self.cfg["feedback"]:
             if not _can_read(dt):
                 continue
             meta = frappe.get_meta(dt)
-            if not meta.has_field("applicant_id"):
+            if not meta.has_field(link):
                 continue
             res = next((f for f in _RESULT_FIELDS if meta.has_field(f)), None)
             by = next((f for f in _BY_FIELDS if meta.has_field(f)), None)
-            sql, present = _scoped(dt, ["name", "creation", "owner", "applicant_id", res, by])
+            sql, present = _scoped(dt, ["name", "creation", "owner", link, res, by])
             parts.append(
-                f"SELECT {_q(dt)} AS dt, x.name, x.applicant_id, x.creation, "
+                f"SELECT {_q(dt)} AS dt, x.name, x.`{link}` AS applicant_id, x.creation, "
                 f"{_col('x', res, present)} AS result, IFNULL({_col('x', by, present)}, x.owner) AS by_ "
                 f"FROM ({sql}) x")
         return " UNION ALL ".join(parts) if parts else None
@@ -1012,7 +1107,7 @@ def _progs(f):
 @frappe.whitelist()
 def get_dashboard_data(programs=None, from_date=None, to_date=None, stages=None, refresh=0, **kw):
     f = _parse_filters(programs, from_date, to_date, stages, **{k: kw.get(k) for k in FILTER_KEYS})
-    key = "pathways_overall:v15:" + hashlib.sha1(
+    key = "pathways_overall:v16:" + hashlib.sha1(
         frappe.as_json([frappe.session.user, f]).encode()).hexdigest()
     if not cint(refresh):
         hit = frappe.cache.get_value(key)
@@ -1217,7 +1312,7 @@ OPTIONS_CACHE_SECONDS = 600
 
 def _cached_filter_options(programs):
     """_filter_options() cached per user + programmes for 10 minutes (Refresh bypasses the card cache, not this)."""
-    key = "pathways_overall:opts:v2:" + hashlib.sha1(
+    key = "pathways_overall:opts:v3:" + hashlib.sha1(
         frappe.as_json([frappe.session.user, sorted(programs)]).encode()).hexdigest()
     hit = frappe.cache.get_value(key)
     if hit:
@@ -1912,7 +2007,7 @@ def get_analytics(refresh=0, **kw):
     filters.pop("dim", None)
     filters.pop("dim_value", None)
     f = _parse_filters(**filters)
-    key = "pathways_overall:analytics:v1:" + hashlib.sha1(
+    key = "pathways_overall:analytics:v2:" + hashlib.sha1(
         frappe.as_json([frappe.session.user, f]).encode()).hexdigest()
     if not cint(refresh):
         hit = frappe.cache.get_value(key)
@@ -2481,19 +2576,18 @@ def get_candidate_detail(program, name):
                                  fields=["name", "creation"], limit_page_length=20):
             forms.append({"doctype": cfg["app"][0], "name": a.name, "route": slug(cfg["app"][0]), "is_application": 1,
                           "date": str(a.creation)[:16]})
+    link = _fb_link(cfg)
     for extra in cfg.get("extra_forms", []):
-        if _can_read(extra) and frappe.get_meta(extra).has_field("applicant_id"):
-            for a in frappe.get_list(extra, filters={"applicant_id": name}, fields=["name", "creation"],
+        if _can_read(extra) and frappe.get_meta(extra).has_field(link):
+            for a in frappe.get_list(extra, filters={link: name}, fields=["name", "creation"],
                                      limit_page_length=20):
                 forms.append({"doctype": extra, "name": a.name, "route": slug(extra), "date": str(a.creation)[:16]})
 
     interviews = []
     if _can_read(cfg["interview"]):
-        im = frappe.get_meta(cfg["interview"])
-        flds = [f for f in ["name", "interview_round", "interview_date", "start_time", cfg["mode"],
-                            "interviewer_name", "is_cancelled"] if f == "name" or im.has_field(f)]
-        for i in frappe.get_list(cfg["interview"], filters={"application_id": name}, fields=flds,
-                                 order_by="interview_date asc, creation asc", limit_page_length=100):
+        for i in _iv_rows(cfg, name, ["name", "interview_round", "interview_date", "start_time", cfg["mode"],
+                                      "interviewer_name", "is_cancelled"],
+                          "interview_date asc, creation asc", 100):
             interviews.append({
                 "name": i.name, "route": slug(cfg["interview"]), "round": i.get("interview_round") or "",
                 "date": str(i.get("interview_date") or ""), "start": _hhmm(i.get("start_time")),
@@ -2503,9 +2597,9 @@ def get_candidate_detail(program, name):
 
     feedback = []
     for dt in cfg["feedback"]:
-        if not _can_read(dt) or not frappe.get_meta(dt).has_field("applicant_id"):
+        if not _can_read(dt) or not frappe.get_meta(dt).has_field(link):
             continue
-        for fname in frappe.get_list(dt, filters={"applicant_id": name}, pluck="name", limit_page_length=50):
+        for fname in frappe.get_list(dt, filters={link: name}, pluck="name", limit_page_length=50):
             fdoc = frappe.get_doc(dt, fname)
             fm = frappe.get_meta(dt)
             res = next((fdoc.get(f) for f in _RESULT_FIELDS if fm.has_field(f) and fdoc.get(f)), "")
@@ -2621,7 +2715,7 @@ def get_candidate_timeline(program, name):
     forms = []
     if isinstance(cfg["app"], tuple):
         forms.append((cfg["app"][0], cfg["app"][1], "Application form submitted"))
-    forms += [(dt, "applicant_id", f"{dt} submitted") for dt in cfg.get("extra_forms", [])]
+    forms += [(dt, _fb_link(cfg), f"{dt} submitted") for dt in cfg.get("extra_forms", [])]
     for dt, link, title in forms:
         if not _can_read(dt) or not frappe.get_meta(dt).has_field(link):
             continue
@@ -2671,12 +2765,9 @@ def get_candidate_timeline(program, name):
 
     # 4. interviews — at the interview's own date / time
     if _can_read(cfg["interview"]):
-        im = frappe.get_meta(cfg["interview"])
-        flds = [f for f in ["name", "creation", "owner", "interview_round", "interview_date", "start_time",
-                            cfg["mode"], "interviewer_name", "is_cancelled"]
-                if f in ("name", "creation", "owner") or im.has_field(f)]
-        for i in frappe.get_list(cfg["interview"], filters={"application_id": name}, fields=flds,
-                                 order_by="interview_date asc", limit_page_length=_TL_MAX):
+        for i in _iv_rows(cfg, name, ["name", "creation", "owner", "interview_round", "interview_date", "start_time",
+                                      cfg["mode"], "interviewer_name", "is_cancelled"],
+                          "interview_date asc", _TL_MAX):
             when = i.get("interview_date")
             t = _hhmm(i.get("start_time"))
             at = f"{when} {t}:00" if when and t else when
@@ -2696,11 +2787,12 @@ def get_candidate_timeline(program, name):
         if not _can_read(dt):
             continue
         fm = frappe.get_meta(dt)
-        if not fm.has_field("applicant_id"):
+        link = _fb_link(cfg)
+        if not fm.has_field(link):
             continue
         res_f = [f for f in _RESULT_FIELDS if fm.has_field(f)]
         by_f = [f for f in _BY_FIELDS if fm.has_field(f)]
-        for fb in frappe.get_list(dt, filters={"applicant_id": name},
+        for fb in frappe.get_list(dt, filters={link: name},
                                   fields=["name", "creation", "owner"] + res_f + by_f,
                                   order_by="creation asc", limit_page_length=_TL_MAX):
             res = next((fb.get(f) for f in res_f if fb.get(f)), "")

@@ -34,13 +34,14 @@ const POD_LIST_FILTERS = ['units', 'subunits', 'locations', 'job_codes', 'job_op
 // with the programme name, never colour alone.
 const POD_PROGRAM_COLORS = {
 	'Field': '#2a78d6', 'Health': '#eb6834', 'Philanthropy': '#1baf7a',
-	'Scholarship': '#eda100'
+	'Scholarship': '#eda100', 'Enablers': '#7c5cc4'
 };
 // Stage = status meaning (reserved status colours + label).
 // Registration form route per programme (Applicant ID links).
 const POD_REG_ROUTE = {
 	'Field': 'field-registration-form', 'Health': 'health-registration-form',
-	'Philanthropy': 'phil-registration-form', 'Scholarship': 'scholarship-recruitment-form'
+	'Philanthropy': 'phil-registration-form', 'Scholarship': 'scholarship-recruitment-form',
+	'Enablers': 'enablers-registration-form'
 };
 const POD_STAGE_COLORS = {
 	'New': '#8A96A3', 'In process': '#2C5F8A', 'On hold': '#B7791F',
@@ -1042,7 +1043,7 @@ class PathwaysOverallDashboard {
 				<div class="pod-panel-head">
 					<div>
 						<div class="pod-panel-title">${__('Applicants by department')}
-							${this.info_html(__('For each department: its planned headcount, how many applied this year (Total Applicants), and where those applicants are now — split exactly like the top cards of the Dashboard tab, so the six card columns add up to Total Applicants. Pending = HC Plan − Total Joined for each department (never below 0): how many are still to be hired. Click any blue number to see the applicants.'))}</div>
+							${this.info_html(__('For each department: its planned headcount, how many applied this year (Total Applicants), and where those applicants are now (New, Select, Reject, In Process — same rules as the top cards of the Dashboard tab), then Offer Accepted, Offer Declined and Total Joined. Applicants in the offer process (documents → onboarding) have no column of their own. Pending = HC Plan − Total Joined for each department (never below 0): how many are still to be hired. Click any blue number to see the applicants.'))}</div>
 						<div class="pod-hc-apps-sub">${__('FY {0} · applications {1} – {2} · status as of today', [this.esc(h.fy), this.fmt_date(h.from_date), this.fmt_date(h.to_date)])}</div>
 					</div>
 					<div class="pod-hc-tools">
@@ -1162,9 +1163,15 @@ class PathwaysOverallDashboard {
 	// Applicants) | Pending (plan − joined). Units open / close together with the plan table.
 	draw_hc_apps() {
 		const h = this.hc;
-		const cols = h.tally_cols || [];
-		const keys = ['applicants', ...cols.map(c => c.key)];
+		// 2026-11-27 (user): no Total Offer Process column; Total Joined moved to the end of the
+		// "Offers" group → New | Select | Reject | In Process ‖ Offer Accepted | Offer Declined | Total Joined.
+		const all_tally = h.tally_cols || [];
+		const cols = all_tally.filter(c => c.key !== 't_offer' && c.key !== 't_joined');
+		const ocols = [...(h.offer_cols || []), ...all_tally.filter(c => c.key === 't_joined')];
+		const keys = ['applicants', ...cols.map(c => c.key), ...ocols.map(c => c.key)];
 		const span = keys.length;
+		const first_offer = ocols.length ? ocols[0].key : null;
+		const cls = (k) => (k === 'applicants' ? ' pod-hc-apptot' : '') + (k === first_offer ? ' pod-hc-offcol' : '');
 		const $w = this.$root.find('#pod-hc-apps');
 		const t = h.total;
 		const pct = (v, tot) => (tot ? ` (${this.pct(v || 0, tot)}%)` : '');
@@ -1176,7 +1183,7 @@ class PathwaysOverallDashboard {
 		this.$root.find('#pod-hc-apps-sum').html(
 			stat(__('Planned'), this.n(t.hc), __('Headcount Plan total for the units and departments chosen above.'))
 			+ stat(__('Total Applicants'), this.n(t.applicants || 0), __('Applied in FY {0} (units with applicant data).', [h.fy]))
-			+ stat(__('In Offer Process'), this.n(t.t_offer || 0), __('Documents, offer or onboarding — not joined yet.'))
+			+ (h.offer_cols || []).map(c => stat(__(c.label), this.n(t[c.key] || 0), __(c.desc))).join('')
 			+ stat(__('Joined'), this.n(t.t_joined || 0), __('Joined, or at the ERP ID stage.'))
 			+ stat(__('Pending to hire'), this.n(t.pending || 0), __('HC Plan − Joined per department, never below 0 (units with applicant data).'), 'is-pend')
 			+ stat(__('Filled'), filled === null ? '—' : `${filled}%`, __('Joined ÷ planned, for units with applicant data.')));
@@ -1184,7 +1191,7 @@ class PathwaysOverallDashboard {
 		const num = (o, k, at) => {
 			const v = o[k] || 0;
 			const tip = k === 'applicants' ? '' : ` title="${this.esc(this.n(v) + pct(v, o.applicants))}"`;
-			return `<td class="is-num${k === 'applicants' ? ' pod-hc-apptot' : ''}">${v ? `<a class="pod-num pod-hc-anum" ${at} data-m="${k}"${tip}>${this.n(v)}</a>` : '<span class="pod-zero">0</span>'}</td>`;
+			return `<td class="is-num${cls(k)}">${v ? `<a class="pod-num pod-hc-anum" ${at} data-m="${k}"${tip}>${this.n(v)}</a>` : '<span class="pod-zero">0</span>'}</td>`;
 		};
 		// One merged, muted cell instead of a row of zeros / dashes.
 		const note = (text) => `<td class="pod-hc-note" colspan="${span}">${text}</td>`;
@@ -1248,19 +1255,21 @@ class PathwaysOverallDashboard {
 					<th rowspan="2" class="pod-hc-th-name">${__('Unit / Department')}</th>
 					<th rowspan="2" class="pod-hc-th-name pod-hc-th-roles" title="${this.esc(__('Roles under each department: from its Headcount Plan row and the unit\'s Job Openings (a new role appears automatically).'))}">${__('Roles')}</th>
 					<th>${__('Plan')}</th>
-					<th colspan="${span}" class="pod-hc-grp-apps">${__('Applicants in FY {0} — by status today', [this.esc(h.fy)])}</th>
+					<th colspan="${span - ocols.length}" class="pod-hc-grp-apps">${__('Applicants in FY {0} — by status today', [this.esc(h.fy)])}</th>
+					${ocols.length ? `<th colspan="${ocols.length}" class="pod-hc-grp-apps" title="${this.esc(__('Offer Accepted includes people who have joined; Offer Declined is also counted in Total Reject.'))}">${__('Offers & joining')}</th>` : ''}
 					<th class="pod-hc-pendcell">${__('Hiring')}</th>
 				</tr>
 				<tr>
 					<th class="is-num">${__('HC Plan')}</th>
 					<th class="is-num pod-hc-apptot">${__('Total Applicants')}</th>
 					${cols.map(c => `<th class="is-num" title="${this.esc(__(c.desc))}">${this.esc(__(c.label))}</th>`).join('')}
+					${ocols.map(c => `<th class="is-num${cls(c.key)}" title="${this.esc(__(c.desc))}">${this.esc(__(c.label))}</th>`).join('')}
 					<th class="is-num pod-hc-pendcell" title="${this.esc(__('HC Plan − Total Joined for each department (never below 0): how many are still to be hired. Units without applicant data are left out.'))}">${__('Pending')}<small>${__('to hire')}</small></th>
 				</tr>
 			</thead>
 			<tbody>${body}</tbody>
 			<tfoot><tr><td>${__('Total')}</td><td></td><td class="is-num">${this.n(t.hc)}</td>
-				${keys.map(k => `<td class="is-num${k === 'applicants' ? ' pod-hc-apptot' : ''}" title="${this.esc(k === 'applicants' ? '' : this.n(t[k] || 0) + pct(t[k], t.applicants))}">${this.n(t[k] || 0)}</td>`).join('')}
+				${keys.map(k => `<td class="is-num${cls(k)}" title="${this.esc(k === 'applicants' ? '' : this.n(t[k] || 0) + pct(t[k], t.applicants))}">${this.n(t[k] || 0)}</td>`).join('')}
 				<td class="is-num pod-hc-pendcell"><b class="pod-hc-pend">${this.n(t.pending || 0)}</b></td></tr></tfoot>
 		</table>`);
 		$w.find('.pod-hc-unit').on('click', (e) => {
@@ -1440,7 +1449,7 @@ class PathwaysOverallDashboard {
 	hc_drill(measure, part, unit = null, dept = null) {
 		const h = this.hc;
 		const ml = measure === 'applicants' ? __('Total Applicants')
-			: ([...h.measures, ...(h.tally_cols || [])].find(x => x.key === measure) || {}).label || measure;
+			: ([...h.measures, ...(h.tally_cols || []), ...(h.offer_cols || [])].find(x => x.key === measure) || {}).label || measure;
 		const units = part === 'all' ? (unit ? [unit] : h.filters.units) : [unit];
 		const scope = h.units.filter(u => u.tracked && (!unit || u.unit === unit));
 		const where = part === 'all' ? (unit || (h.filters.units.length ? h.filters.units.join(', ') : __('All units')))
@@ -2497,6 +2506,14 @@ class PathwaysOverallDashboard {
 				[__('Click a top card'), __('The cards below change to that group. Select and Reject show every round (CV, Test, Recruiter, Functional, Final) with a unit table and the exact statuses counted. Click it again, or Close, to hide them — at first only the top cards show.')],
 				[__('View list'), __('Opens everyone in the chosen card, with one box per unit at the top.')],
 				[__('Board cards'), __('Where applicants are now: screening, interviews, feedback, compensation & offer, onboarding. "Action" marks work waiting on the team.')]] },
+			{ id: 'headcount', title: __('Headcount'), go: 'headcount', lead: __('The hiring plan for the year, per department, against offers and joining.'), rows: [
+				[__('Filters'), __('Financial year (April – March, changes at once), Units and Departments, then Apply. The page filter bar does not apply on this tab; Reset goes back to all units and departments.')],
+				[__('Applicants by department'), __('For each department: HC Plan, Total Applicants this year, where they are now (New, Select, Reject, In Process — same rules as the Dashboard top cards), Offer Accepted, Offer Declined and Total Joined. Pending = HC Plan − Total Joined (never below 0) = still to hire.')],
+				[__('Cards'), __('Planned, Offers YTD, Joined YTD, Declines YTD, Open positions (planned − joined for each department, never below 0) and Not started (planned, no offer yet). Click a card to list the applicants or departments behind it.')],
+				[__('Plan vs joined · Biggest gaps'), __('Light bar = planned, dark bar = joined. Click a unit to narrow the tab to it. Biggest gaps lists the departments with the most positions still open.')],
+				[__('Plan table'), __('Unit → department with roles, planned, offers, joined, open and % filled, and a status: Not started, In progress, Filled, Over plan, Not in the plan or Plan only. Download Excel gives the same table in the team\'s summary layout.')],
+				[__('Changing the plan'), __('Click an HC Plan number to open that unit\'s Headcount Plan form (one per year and unit, typed per department), or + Create / + New plan to start one. All plans lists every plan. New roles from Job Openings appear under their department automatically.')],
+				[__('How applicants are counted'), __('Application date inside the financial year, by the status they have today. Each applicant counts under the department on their registration; if that is empty, under the plan\'s only department or the department their role belongs to on Job Openings; otherwise under "Not in the plan".')]] },
 			{ id: 'analytics', title: __('Analytics'), go: 'analytics', lead: __('Trends and comparisons for management review.'), rows: [
 				[__('Management review'), __('The list at the top shows every review point and jumps to where it is answered.')],
 				[__('Conversion'), __('How many reach each step, by unit; offer acceptance by job and by unit.')],
@@ -2509,7 +2526,7 @@ class PathwaysOverallDashboard {
 			{ id: 'funnel', title: __('Hiring Funnel'), go: 'funnel', lead: __('How many applicants make it through each step.'), rows: [
 				[__('Funnel bars'), __('Registrations → CV shortlisted → leadership round → offer accepted → joined, with the share kept at each step.')],
 				[__('Detail tables'), __('Funnel by unit, interviews, feedback forms and all registrations — sort, search and export to CSV.')]] },
-			{ id: 'filters', title: __('Filters'), lead: __('The bar at the top of every tab except this one.'), rows: [
+			{ id: 'filters', title: __('Filters'), lead: __('The bar at the top of every tab except Headcount (it has its own) and this Guide.'), rows: [
 				[__('Applied from / To'), __('Application date range. The page opens on This year; the date buttons apply at once.')],
 				[__('Units … Stage'), __('Tick one or more, or leave empty for all. Units narrow the Sub-unit, Job code and Job opening lists.')],
 				[__('Job opening'), __('Matches applicants by the Job Opening link, the job code, or role + unit.')],
@@ -2554,7 +2571,7 @@ class PathwaysOverallDashboard {
 					<h2>${esc(__('Pathways Overall Dashboard'))}</h2>
 					<p>${esc(__('One view of recruitment across all units. Every number comes from the Application Status on each unit\'s registration form, and only for the applicants you are allowed to see.'))}</p>
 				</div>
-				<div class="pod-gd-units">${['Field', 'Health', 'Grants', 'Azim Premji Scholarship'].map(u => `<span>${esc(u)}</span>`).join('')}</div>
+				<div class="pod-gd-units">${['Field', 'Health', 'Grants', 'Azim Premji Scholarship', 'Enablers'].map(u => `<span>${esc(u)}</span>`).join('')}</div>
 			</header>
 			<ol class="pod-gd-steps">${steps.map(([t, d], i) => `<li><span>${i + 1}</span><div><b>${esc(t)}</b><small>${esc(d)}</small></div></li>`).join('')}</ol>
 			<div class="pod-gd-body">
@@ -4834,7 +4851,9 @@ const POD_CSS = `
 .pod-hc-sum-i span { font-size:10.5px; font-weight:600; letter-spacing:.05em; text-transform:uppercase; color:var(--muted); white-space:nowrap; }
 .pod-hc-sum-i b { font-size:19px; font-weight:700; color:var(--text); font-variant-numeric:tabular-nums; line-height:1.1; }
 .pod-hc-sum-i.is-pend b { color:#B7651B; }
-.pod-hc-apps { table-layout:fixed; min-width:1060px; font-variant-numeric:tabular-nums; }
+.pod-hc-apps th.pod-hc-offcol, .pod-hc-apps td.pod-hc-offcol { border-left:1px solid var(--border); }
+.pod-hc-apps thead th.pod-hc-offcol { border-left-color:rgba(255,255,255,.22); }
+.pod-hc-apps { table-layout:fixed; min-width:1200px; font-variant-numeric:tabular-nums; }
 .pod-hc-apps col.pod-hc-c-name { width:17%; }
 .pod-hc-apps col.pod-hc-c-roles { width:19%; }
 .pod-hc-apps td.pod-hc-rolecell { white-space:normal; font-size:11.5px; line-height:1.4; color:var(--text-2); }
