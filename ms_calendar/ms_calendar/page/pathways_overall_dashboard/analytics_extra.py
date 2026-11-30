@@ -85,7 +85,7 @@ TIER_LABELS = [("tier1", "Metro (Tier 1)"), ("tier2", "Large city (Tier 2)"),
                ("other", "Other districts (smaller towns / rural)"), ("", "Not given")]
 
 # Home-district field per unit (where captured).
-DISTRICT_FIELDS = {"Field": "native_district", "Health": "city__district"}
+DISTRICT_FIELDS = {"Field": "native_district", "Health": "city__district", "Enablers": "district_city"}
 WOMEN = {"female", "woman", "women", "f"}
 
 
@@ -95,7 +95,7 @@ def get_analytics_extra(refresh=0, **kw):
     filters.pop("dim", None)
     filters.pop("dim_value", None)
     f = pod._parse_filters(**filters)
-    key = "pathways_overall:analytics_extra:v1:" + hashlib.sha1(
+    key = "pathways_overall:analytics_extra:v2:" + hashlib.sha1(
         frappe.as_json([frappe.session.user, f]).encode()).hexdigest()
     if not cint(refresh):
         hit = frappe.cache.get_value(key)
@@ -123,18 +123,19 @@ def _comment_themes(progs):
             if forms_seen >= MAX_COMMENTS or not pod._can_read(dt):
                 continue
             meta = frappe.get_meta(dt)
-            if not meta.has_field("applicant_id"):
+            link = pod._fb_link(pg.cfg)
+            if not meta.has_field(link):
                 continue
             cfields = [fn for fn in COMMENT_FIELDS
                        if meta.has_field(fn) and meta.get_field(fn).fieldtype in TEXT_TYPES]
             if not cfields:
                 continue
             res = next((fn for fn in pod._RESULT_FIELDS if meta.has_field(fn)), None)
-            sql, present = pod._scoped(dt, ["name", "applicant_id", res] + cfields)
+            sql, present = pod._scoped(dt, ["name", link, res] + cfields)
             cols = ", ".join(pod._col("x", fn, present) for fn in cfields)
             rows = frappe.db.sql(
                 f"SELECT {pod._col('x', res, present)}, {cols} FROM ({sql}) x "
-                f"JOIN ({pg.reg_sql}) r ON r.name = x.applicant_id WHERE {w} LIMIT {MAX_COMMENTS - forms_seen}", p)
+                f"JOIN ({pg.reg_sql}) r ON r.name = x.`{link}` WHERE {w} LIMIT {MAX_COMMENTS - forms_seen}", p)
             for row in rows:
                 text = " ".join(strip_html(str(v)) for v in row[1:] if v and len(str(v).strip()) >= 12)
                 if not text:

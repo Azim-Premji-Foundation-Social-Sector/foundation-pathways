@@ -19,6 +19,7 @@ UNIT_ALIASES = {
     "Health": ("health",),
     "Grants": ("grants", "grant", "phil", "philanthropy"),
     "Azim Premji Scholarship": ("scholarship", "scholarships", "aps"),
+    "Enablers": ("enablers", "enabler"),
 }
 # Words that mean the same thing for matching (after stemming).
 SYNONYMS = {
