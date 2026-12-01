@@ -15,7 +15,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, now_datetime
 
-from ms_calendar.api.ms_enablers import ERF, form_link, notify_recruiters, request_documents
+from ms_calendar.api.ms_enablers import ERF, form_link, notify_recruiters
 from ms_calendar.ms_calendar.doctype.finance_fellowship_settings.finance_fellowship_settings import (
 	STAGE_APPLICATION_FORM,
 	STAGE_DOCUMENTS,
@@ -173,20 +173,16 @@ class EnablersDocumentCollection(Document):
 		if self.flags.in_insert or not self.has_value_changed("verification_status"):
 			return
 		registration = frappe.get_doc(ERF, self.application_id)
+		# No document-collection email is sent from here (removed 2026-11-19):
+		# "Re-submission requested" only re-sends the Finance Application Form request.
 		if not self.is_fellowship(registration):
-			if self.verification_status == "Re-submission requested":
-				request_documents(registration, remarks=self.verification_remarks)
 			return
 
 		if self.verification_status == "Verified" and self.stage == STAGE_DOCUMENTS:
 			if registration.application_status == "Documents Received":
 				registration.application_status = "Documents Verified"
 				registration.save()
-		elif self.verification_status == "Re-submission requested":
+		elif self.verification_status == "Re-submission requested" and self.stage == STAGE_APPLICATION_FORM:
 			from ms_calendar.api.ms_finance import request_application_form
-			from ms_calendar.api.ms_finance import request_documents as request_fellowship_documents
 
-			if self.stage == STAGE_APPLICATION_FORM:
-				request_application_form(registration, remarks=self.verification_remarks)
-			else:
-				request_fellowship_documents(registration, remarks=self.verification_remarks)
+			request_application_form(registration, remarks=self.verification_remarks)

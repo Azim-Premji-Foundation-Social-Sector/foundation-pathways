@@ -31,6 +31,7 @@ Reject, In Process, Offer Process, Joined) — the six always add up to Total.
 """
 
 import hashlib
+import re
 from collections import Counter
 
 import frappe
@@ -42,6 +43,7 @@ from ms_calendar.ms_calendar.doctype.headcount_plan.headcount_plan import (
     _unit_roles,
     current_fy,
     fy_dates,
+    previous_fy,
     split_roles,
 )
 from ms_calendar.ms_calendar.page.pathways_overall_dashboard.pathways_overall_dashboard import (
@@ -212,6 +214,62 @@ def _prog_for(unit, fy):
     return _Prog(cfg, _parse_filters(programs=[cfg["key"]], from_date=str(start), to_date=str(end)))
 
 
+def _count_unit(unit, fy, rows):
+    """
+    (programme, {plan department key | None: {COUNT_KEYS: n}}) for the unit's applicants
+    whose application date is in `fy`, placed by Matcher(rows). None = "Not in the plan".
+    (None, {}) when the unit has no programme on this dashboard (or this user can't see it).
+    """
+    pg = _prog_for(unit, fy)
+    if not pg:
+        return None, {}
+    de, re_, has_dept = _exprs(pg)
+    w, p = pg.where(include_stage=False)
+    sums = []
+    for i, (m, _, statuses) in enumerate(SQL_MEASURES):
+        sts = statuses.get(pg.key) or []
+        if sts:
+            p[f"hcm{i}"] = tuple(sts)
+            sums.append(f"SUM(IFNULL({pg.st}, '') IN %(hcm{i})s) AS {m}")
+        else:
+            sums.append(f"0 AS {m}")
+    matcher = Matcher(unit, rows, has_dept)
+    out = {}
+    # One row per (department, role, status): the measures, plus every applicant
+    # once (applicants) split into the top-row cards by its status (t_*).
+    for g in frappe.db.sql(
+            f"SELECT {de} AS hcd, {re_} AS hcr, IFNULL({pg.st}, '') AS hcs, COUNT(*) AS n, {', '.join(sums)} "
+            f"FROM ({pg.reg_sql}) r WHERE {w} GROUP BY hcd, hcr, hcs", p, as_dict=True):
+        c = out.setdefault(matcher.match(g.hcd, g.hcr), dict.fromkeys(COUNT_KEYS, 0))
+        for m in MEASURE_KEYS + OFFER_KEYS:
+            c[m] += cint(g[m])
+        c["applicants"] += cint(g.n)
+        c["t_" + _tally(g.hcs)] += cint(g.n)
+    return pg, out
+
+
+def _valid_fy(fy):
+    """'2024-25' style, the two years consecutive (any year — a past year may have applicants but no plan)."""
+    m = re.fullmatch(r"(\d{4})-(\d{2})", str(fy or ""))
+    return bool(m) and 2000 <= int(m[1]) <= 2100 and int(m[2]) == (int(m[1]) + 1) % 100
+
+
+def _union_rows(fy_a, fy_b, units, unit, plans=None):
+    """
+    Plan rows of BOTH years for one unit, the later year first (its role → department
+    wins), so the comparison places every applicant of either year by the same rule.
+    `plans` = {fy: _plans(fy, units)} when already read.
+    """
+    if plans is None:
+        plans = {}
+    out = []
+    for y in sorted({fy_a, fy_b}, reverse=True):
+        if y not in plans:
+            plans[y] = _plans(y, units)
+        out += list((plans[y].get(unit) or {}).get("rows") or [])
+    return out
+
+
 def _status(d, tracked):
     """One word for a department line: what to do about it."""
     if not tracked:
@@ -258,30 +316,11 @@ def get_headcount(fy=None, units=None, depts=None, refresh=0):
             dmap[kd]["hc"] += cint(r.headcount)
         none = {m: 0 for m in COUNT_KEYS}
 
-        pg = _prog_for(unit, fy)
-        if pg:
-            de, re_, has_dept = _exprs(pg)
-            w, p = pg.where(include_stage=False)
-            sums = []
-            for i, (m, _, statuses) in enumerate(SQL_MEASURES):
-                sts = statuses.get(pg.key) or []
-                if sts:
-                    p[f"hcm{i}"] = tuple(sts)
-                    sums.append(f"SUM(IFNULL({pg.st}, '') IN %(hcm{i})s) AS {m}")
-                else:
-                    sums.append(f"0 AS {m}")
-            matcher = Matcher(unit, rows, has_dept)
-            # One row per (department, role, status): the measures, plus every applicant
-            # once (applicants) split into the top-row cards by its status (t_*).
-            for g in frappe.db.sql(
-                    f"SELECT {de} AS hcd, {re_} AS hcr, IFNULL({pg.st}, '') AS hcs, COUNT(*) AS n, {', '.join(sums)} "
-                    f"FROM ({pg.reg_sql}) r WHERE {w} GROUP BY hcd, hcr, hcs", p, as_dict=True):
-                kd = matcher.match(g.hcd, g.hcr)
-                target = dmap[kd] if kd else none
-                for m in MEASURE_KEYS + OFFER_KEYS:
-                    target[m] += cint(g[m])
-                target["applicants"] += cint(g.n)
-                target["t_" + _tally(g.hcs)] += cint(g.n)
+        pg, counts = _count_unit(unit, fy, rows)
+        for kd, c in counts.items():
+            target = dmap[kd] if kd else none
+            for m in COUNT_KEYS:
+                target[m] += c[m]
 
         dept_list = [d for k, d in dmap.items() if not want_depts or k in want_depts]
         dept_list.sort(key=lambda d: _key(d["dept"]))
@@ -335,6 +374,259 @@ def get_headcount(fy=None, units=None, depts=None, refresh=0):
     return out
 
 
+# ── This year vs last year (2026-12-01) ────────────────────────────────────
+# The "Applicants by department" numbers for two financial years side by side:
+# HC Plan, Total Applicants, Offer Accepted, Offer Declined, Total Joined, Pending.
+# Both years place applicants into departments by the SAME rule (Matcher over the
+# plan rows of both years, later year first), so a department that only one year
+# planned still lines up. A year with no Headcount Plan shows "—" for HC Plan and
+# Pending (no plan to compare), never 0. Each year counts applicants whose
+# application date falls in that year, by the Application Status they have now.
+
+# (key, label, which way is better: "up" / "down" / None, description)
+CMP_COLS = [
+    ("hc", "HC Plan", None, "Planned headcount: the Headcount Plan of that year."),
+    ("applicants", "Total Applicants", "up", "Applied in that financial year (application date), counted once."),
+    ("o_accepted", "Offer Accepted", "up", OFFER_COLS[0][3]),
+    ("o_declined", "Offer Declined", "down", OFFER_COLS[1][3]),
+    ("t_joined", "Total Joined", "up", "Joined, or at the ERP ID stage."),
+    ("pending", "Pending to hire", "down", "HC Plan − Total Joined per department, never below 0."),
+]
+CMP_COUNT = ["applicants", "o_accepted", "o_declined", "t_joined"]
+
+
+def _cmp_years():
+    """Years that can be compared: six years before the first plan year up to the last one, newest first."""
+    ys = _years()
+    if not ys:
+        return []
+    first, last = int(min(ys)[:4]) - 6, int(max(ys)[:4])
+    return [f"{y}-{str(y + 1)[-2:]}" for y in range(last, first - 1, -1)]
+
+
+def _cmp_blank():
+    return {"hc": 0, **dict.fromkeys(CMP_COUNT, 0)}
+
+
+@frappe.whitelist()
+def get_headcount_compare(fy=None, cmp_fy=None, units=None, depts=None, refresh=0):
+    if not _available():
+        frappe.throw("Headcount Plan is not set up on this site", frappe.PermissionError)
+    allowed = visible_units()
+    fy = fy if fy in _years() else default_fy(allowed)
+    cmp_fy = cmp_fy if (_valid_fy(cmp_fy) and cmp_fy != fy) else previous_fy(fy)
+    want_units = [u for u in _list(units) if u in allowed] or allowed
+    want_depts = {_key(d) for d in _list(depts)}
+    key = "pathways_overall:headcount_cmp:v1:" + hashlib.sha1(frappe.as_json(
+        [frappe.session.user, fy, cmp_fy, want_units, sorted(want_depts)]).encode()).hexdigest()
+    if not cint(refresh):
+        hit = frappe.cache.get_value(key)
+        if hit:
+            return hit
+
+    years = {"cur": fy, "prev": cmp_fy}
+    read = {y: _plans(y, allowed) for y in years.values()}
+    out_units = []
+    for unit in want_units:
+        rows = _union_rows(fy, cmp_fy, allowed, unit, read)
+        lines = {}
+        for r in rows:                         # later year first, so its spelling of a name is kept
+            lines.setdefault(_key(r.department), {"dept": r.department, "cur": _cmp_blank(), "prev": _cmp_blank()})
+        none = {"cur": _cmp_blank(), "prev": _cmp_blank()}
+        plan_names, program = {}, None
+        for side, y in years.items():
+            plan = read[y].get(unit)
+            plan_names[side] = plan["name"] if plan else None
+            for r in (plan or {}).get("rows") or []:
+                lines[_key(r.department)][side]["hc"] += cint(r.headcount)
+            pg, counts = _count_unit(unit, y, rows)
+            program = program or (pg.key if pg else None)
+            for kd, c in counts.items():
+                tgt = lines[kd][side] if kd else none[side]
+                for m in CMP_COUNT:
+                    tgt[m] += c[m]
+        tracked = bool(program)
+
+        dept_list = [d for k, d in lines.items() if not want_depts or k in want_depts]
+        if want_depts and not dept_list:
+            continue
+        dept_list.sort(key=lambda d: _key(d["dept"]))
+        show_none = tracked and not want_depts
+        u = {"unit": unit, "program": program, "tracked": tracked, "plan": plan_names, "depts": dept_list,
+             "none": none if show_none and (none["cur"]["applicants"] or none["prev"]["applicants"]) else None}
+        for side in years:
+            has_plan = bool(plan_names[side])
+            for d in dept_list:
+                s = d[side]
+                s["pending"] = max(0, s["hc"] - s["t_joined"]) if (tracked and has_plan) else None
+                if not has_plan:
+                    s["hc"] = None
+            u[side] = {
+                "hc": sum(d[side]["hc"] for d in dept_list) if has_plan else None,
+                **{m: sum(d[side][m] for d in dept_list) + (none[side][m] if show_none else 0) for m in CMP_COUNT},
+                "pending": sum(d[side]["pending"] for d in dept_list) if (tracked and has_plan) else None,
+            }
+        out_units.append(u)
+
+    total = {}
+    for side, y in years.items():
+        planned = [u for u in out_units if u["plan"][side]]
+        tracked = [u for u in out_units if u["tracked"]]
+        start, end = fy_dates(y)
+        total[side] = {
+            "fy": y, "from_date": str(start), "to_date": str(end),
+            "hc": sum(u[side]["hc"] for u in planned) if planned else None,
+            "hc_tracked": sum(u[side]["hc"] for u in planned if u["tracked"]),
+            **{m: sum(u[side][m] for u in tracked) for m in CMP_COUNT},
+            "pending": sum(u[side]["pending"] for u in planned if u["tracked"]) if any(u["tracked"] for u in planned) else None,
+            "units_planned": len(planned),
+            "units_no_plan": [u["unit"] for u in out_units if not u["plan"][side]],
+        }
+    out = {
+        "fy": fy, "cmp_fy": cmp_fy, "years": _cmp_years(),
+        "filters": {"units": [u for u in _list(units) if u in allowed], "depts": sorted(_list(depts))},
+        "cols": [{"key": k, "label": label, "better": b, "desc": desc} for k, label, b, desc in CMP_COLS],
+        "units": out_units, "total": total, "n_units": len(out_units),
+        "generated_at": frappe.utils.now(),
+    }
+    frappe.cache.set_value(key, out, expires_in_sec=CACHE_SECONDS)
+    return out
+
+
+@frappe.whitelist()
+def download_headcount_compare_xlsx(fy=None, cmp_fy=None, units=None, depts=None):
+    """The "This year vs last year" table as an .xlsx (same look as the Summary sheet)."""
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    h = get_headcount_compare(fy, cmp_fy, units, depts)
+    cur, prev = h["fy"], h["cmp_fy"]
+    # Older year on the left, Change = newer − older (also when comparing with a later year).
+    order = ("prev", "cur") if prev < cur else ("cur", "prev")
+    older, newer = h["total"][order[0]]["fy"], h["total"][order[1]]["fy"]
+    wb = Workbook()
+    ws = wb.active
+    ws.title = f"{older} vs {newer}"[:31]
+    thin = Side(style="thin", color="8C8C8C")
+    border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    f_plain = Font(name="Calibri", size=10)
+    f_bold = Font(name="Calibri", size=10, bold=True)
+    f_head = Font(name="Calibri", size=10, bold=True, italic=True)
+    f_ital = Font(name="Calibri", size=10, italic=True)
+    f_blue = Font(name="Calibri", size=10, bold=True, color="4472C4")
+    f_note = Font(name="Calibri", size=9, italic=True, color="595959")
+    wrap = Alignment(wrap_text=True, vertical="top")
+    right = Alignment(horizontal="right", vertical="top")
+    center = Alignment(horizontal="center", vertical="center", wrap_text=True)
+    unit_fill = PatternFill("solid", fgColor="F2F6FC")
+    grp_fill = PatternFill("solid", fgColor="DDEBF7")
+    cols = h["cols"]
+    nc = 2 + 3 * len(cols)
+    last = get_column_letter(nc)
+
+    ws.merge_cells(f"A1:{last}1")
+    ws["A1"] = f"Headcount — FY {older} vs FY {newer}"
+    ws["A1"].font = f_bold
+    ws["A1"].fill = PatternFill("solid", fgColor="9BC2E6")
+    ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 20
+    for c in (1, 2):
+        ws.merge_cells(start_row=2, start_column=c, end_row=3, end_column=c)
+        cell = ws.cell(2, c, "" if c == 1 else "Unit / Department")
+        cell.font, cell.alignment, cell.border = f_head, Alignment(vertical="bottom"), border
+        ws.cell(3, c).border = border
+    for i, col in enumerate(cols):
+        c0 = 3 + 3 * i
+        ws.merge_cells(start_row=2, start_column=c0, end_row=2, end_column=c0 + 2)
+        cell = ws.cell(2, c0, col["label"])
+        cell.font, cell.alignment, cell.fill = f_head, center, grp_fill
+        for j, label in enumerate([f"FY {h['total'][order[0]]['fy']}", f"FY {h['total'][order[1]]['fy']}", "Change"]):
+            cell = ws.cell(3, c0 + j, label)
+            cell.font, cell.alignment, cell.border = f_head, center, border
+            ws.cell(2, c0 + j).border = border
+    ws.row_dimensions[3].height = 28
+
+    def put(r, c, value, font=f_plain, fill=None):
+        cell = ws.cell(r, c, value)
+        cell.font, cell.border = font, border
+        cell.alignment = right if c >= 3 else wrap
+        if fill:
+            cell.fill = fill
+        if c >= 3 and (c - 3) % 3 == 2:
+            cell.number_format = '+#,##0;-#,##0;0'
+        elif c >= 3:
+            cell.number_format = '#,##0'
+        return cell
+
+    def line(r, label, o, font, num_font, fill=None, n=None, counts=True):
+        put(r, 1, n, font, fill)
+        put(r, 2, label, font, fill)
+        for i, col in enumerate(cols):
+            c0 = 3 + 3 * i
+            k = col["key"]
+            show = counts or k in ("hc", "pending")
+            a = o[order[0]].get(k) if show else None
+            b = o[order[1]].get(k) if show else None
+            put(r, c0, a, num_font, fill)
+            put(r, c0 + 1, b, num_font, fill)
+            pa, pb = get_column_letter(c0), get_column_letter(c0 + 1)
+            put(r, c0 + 2, f'=IF(AND(ISNUMBER({pa}{r}),ISNUMBER({pb}{r})),{pb}{r}-{pa}{r},"")'
+                if (a is not None and b is not None) else None, num_font, fill)
+
+    r = 4
+    for n, u in enumerate(h["units"], 1):
+        label = u["unit"] + ("" if u["tracked"] else "  — plan only")
+        line(r, label, u, f_bold, f_blue, unit_fill, n, u["tracked"])
+        r += 1
+        for d in u["depts"]:
+            line(r, d["dept"], d, f_ital, f_plain, counts=u["tracked"])
+            r += 1
+        if u.get("none"):
+            o = {s: dict(u["none"][s], hc=None, pending=None) for s in ("cur", "prev")}
+            line(r, "Not in the plan", o, f_ital, f_plain)
+            r += 1
+    line(r, "Grand Total", h["total"], f_bold, f_blue)
+    r += 2
+    t = h["total"]
+    notes = [
+        f"Each year counts applicants whose application date falls in that year "
+        f"(FY {prev}: {frappe.utils.formatdate(t['prev']['from_date'], 'dd-MM-yyyy')} – "
+        f"{frappe.utils.formatdate(t['prev']['to_date'], 'dd-MM-yyyy')}; FY {cur}: "
+        f"{frappe.utils.formatdate(t['cur']['from_date'], 'dd-MM-yyyy')} – "
+        f"{frappe.utils.formatdate(t['cur']['to_date'], 'dd-MM-yyyy')}), by their Application Status today.",
+        "Both years place applicants under departments by the same rule (the plan departments of both years), "
+        f"so the lines compare like with like. Change = FY {newer} − FY {older}.",
+        "HC Plan and Pending are blank for a year with no Headcount Plan for that unit.",
+    ] + [f"{c['label']}: {c['desc']}" for c in cols] + [
+        f"No plan in FY {prev}: {', '.join(t['prev']['units_no_plan'])}." if t["prev"]["units_no_plan"] else "",
+        f"Downloaded from the Pathways Overall Dashboard (Headcount tab) on "
+        f"{frappe.utils.format_datetime(frappe.utils.now_datetime(), 'dd-MM-yyyy HH:mm')} by {frappe.session.user}.",
+    ]
+    for text in [x for x in notes if x]:
+        ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=nc)
+        c = ws.cell(r, 1, text)
+        c.font, c.alignment = f_note, Alignment(wrap_text=True, vertical="top")
+        ws.row_dimensions[r].height = 24
+        r += 1
+    for c, w in enumerate([5, 38] + [11] * (3 * len(cols)), 1):
+        ws.column_dimensions[get_column_letter(c)].width = w
+    ws.freeze_panes = "C4"
+    ws.print_title_rows = "1:3"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+
+    buf = BytesIO()
+    wb.save(buf)
+    frappe.response["filename"] = f"Headcount {older} vs {newer}.xlsx"
+    frappe.response["filecontent"] = buf.getvalue()
+    frappe.response["type"] = "binary"
+
+
 # ── drilldowns ─────────────────────────────────────────────────────────────
 
 def apply_hc(progs, hc):
@@ -348,9 +640,13 @@ def apply_hc(progs, hc):
     """
     hc = frappe.parse_json(hc) if isinstance(hc, str) else (hc or {})
     fy, part, measure = hc.get("fy"), hc.get("part"), hc.get("measure")
+    # "with": the other year of the "This year vs last year" table — both years' plan
+    # departments place applicants there, so the list matches that table's number.
+    other = hc.get("with")
     allowed = visible_units()
     units = [u for u in _list(hc.get("units")) if u in allowed] or allowed
-    if fy not in _years() or part not in ("all", "dept", "none") or measure not in COUNT_KEYS:
+    if not _valid_fy(fy) or (other and not _valid_fy(other)) or part not in ("all", "dept", "none") \
+            or measure not in COUNT_KEYS:
         frappe.throw("Unknown headcount number")
     if part in ("dept", "none") and len(units) != 1:
         frappe.throw("Unknown headcount number")
@@ -358,7 +654,11 @@ def apply_hc(progs, hc):
     if part == "dept":
         want = {_key(hc.get("dept"))}
     statuses = dict((k, s) for k, _, s in SQL_MEASURES).get(measure)
-    plans = _plans(fy, units)
+    if other:
+        read = {}
+        plans = {u: {"rows": _union_rows(fy, other, units, u, read)} for u in units}
+    else:
+        plans = _plans(fy, units)
     start, end = fy_dates(fy)
     by_prog = {UNIT_PROG[u]["key"]: u for u in units if u in UNIT_PROG}
     keep = []
