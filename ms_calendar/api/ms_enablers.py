@@ -624,15 +624,25 @@ def _invite_attachments(schedule, registration):
 	"""[(label, file url)] for the panel, by round:
 	Recruiter Round — resume + registration (application) form;
 	Functional Round — + Recruiter Round feedback;
-	Final Round — + Recruiter and Functional feedback + Medical Fitness Form
-	(the medical form goes with the Final Round only)."""
+	Final Round — + Recruiter and Functional feedback + Self Declaration
+	(Self Declaration Attach) + Medical Fitness Form — both go with the Final
+	Round only. The same file is never listed twice."""
+	from ms_calendar.api.self_declaration import final_round_attachments
+
 	files = [("Resume", registration.get("resume")), ("Registration form", _application_pdf_url(registration))]
 	earlier = {"Functional Round": ["Recruiter Round"], "Final Round": ["Recruiter Round", "Functional Round"]}.get(schedule.interview_round, [])
 	for rnd in earlier:
 		files.append((f"{round_name(rnd)} feedback", _round_feedback_url(registration, rnd)))
 	if schedule.interview_round == "Final Round":
+		for url in final_round_attachments(ERF, registration.name, schedule.interview_round):
+			files.append(("Self declaration", url))
 		files.append(("Medical fitness form", registration.get("medical_fitness_form")))
-	return [(label, url) for label, url in files if url]
+	seen, out = set(), []
+	for label, url in files:
+		if url and url not in seen:
+			seen.add(url)
+			out.append((label, url))
+	return out
 
 
 def _email_candidate(schedule, registration, ctx, subject_prefix="", method="PUBLISH", sequence=0):

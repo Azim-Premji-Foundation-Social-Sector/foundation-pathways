@@ -1429,6 +1429,28 @@ _INTERVIEW_SCHEDULE_FEEDBACK_SLUGS = {
 }
 
 
+def _scholarship_with_final_round_paths(attachment_paths, application_id, interview_round):
+    """attachment_paths plus the Self Declaration PDF when this is the
+    Scholarship Final Round (Round Two). Any failure keeps the original list."""
+    from ms_calendar.api.self_declaration import (
+        SCHOLARSHIP,
+        add_to_attachment_paths,
+        final_round_attachments,
+    )
+
+    try:
+        return add_to_attachment_paths(
+            attachment_paths,
+            final_round_attachments(SCHOLARSHIP, application_id, interview_round),
+        )
+    except Exception:
+        frappe.log_error(
+            title="Scholarship Self Declaration attach failed",
+            message=f"{application_id}\n\n{frappe.get_traceback()}"[:4000],
+        )
+        return attachment_paths
+
+
 def _classify_interview_schedule_round(interview_round):
     return _INTERVIEW_SCHEDULE_FEEDBACK_SLUGS.get(str(interview_round or "").strip().lower())
 
@@ -2007,7 +2029,13 @@ def create_interview_schedule(
     event_id = created_event["id"]
     event_url = f"https://graph.microsoft.com/v1.0/users/{Organizer_email}/events/{event_id}"
 
-    _attach_files_to_event(headers, Organizer_email, event_id, attachment_paths, new_event=True)
+    _attach_files_to_event(
+        headers,
+        Organizer_email,
+        event_id,
+        _scholarship_with_final_round_paths(attachment_paths, application_id, Interview_round),
+        new_event=True,
+    )
 
     # Join link + Meeting ID + Passcode come back in the create response;
     # the poll only runs if Graph hadn't attached the Teams meeting yet.
@@ -2223,7 +2251,12 @@ def update_interview_schedule(
     # for why (a freshly-attached file only shows up in the "meeting
     # updated" notice if it's already on the event by the time this PATCH
     # fires).
-    _attach_files_to_event(headers, Organizer_email, doc.event_id, attachment_paths)
+    _attach_files_to_event(
+        headers,
+        Organizer_email,
+        doc.event_id,
+        _scholarship_with_final_round_paths(attachment_paths, application_id, Interview_round),
+    )
 
     # Interview Mode can be changed via "Modify The Schedule" (e.g. Offline
     # -> Online / Hybrid) — the original event then has no Teams meeting

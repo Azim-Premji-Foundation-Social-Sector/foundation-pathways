@@ -1068,6 +1068,27 @@ def _candidate_invite_body(
 
 
 @frappe.whitelist()
+def _phil_final_round_paths(schedule_name, application_id):
+    """[Self Declaration PDF url] when this schedule is the Final Round,
+    else []. The round is the schedule's interview_round (fetched from the
+    applicant's status), or the status itself if the schedule isn't saved."""
+    from ms_calendar.api.self_declaration import PHIL, final_round_attachments
+
+    try:
+        interview_round = (
+            frappe.db.get_value("Philanthropy Interview Schedule", schedule_name, "interview_round")
+            if schedule_name
+            else None
+        ) or frappe.db.get_value(PHIL, application_id, "application_status")
+        return final_round_attachments(PHIL, application_id, interview_round)
+    except Exception:
+        frappe.log_error(
+            title="Phil Self Declaration attach failed",
+            message=f"{schedule_name} / {application_id}\n\n{frappe.get_traceback()}"[:4000],
+        )
+        return []
+
+
 def create_interview_event(
     start_datetime,
     end_datetime,
@@ -1194,6 +1215,8 @@ def create_interview_event(
     # calendar invite), never the candidate's own frappe.sendmail further
     # down, so the candidate is never sent their own PDF back.
     extra_paths = [application_pdf_url] if application_pdf_url else []
+    # Final Round only: the candidate's Self Declaration PDF.
+    extra_paths += _phil_final_round_paths(name, application_id)
     _attach_files_to_event(
         headers, Organizer_email, event_id, attachment_paths, extra_paths, new_event=True
     )
@@ -1502,7 +1525,13 @@ def update_interview_event(
     # being attached, just one step too late for anyone to see it in what
     # they'd already been notified about. A failed attach here is harmless
     # — it only logs.
-    _attach_files_to_event(headers, Organizer_email, doc.event_id, attachment_paths)
+    _attach_files_to_event(
+        headers,
+        Organizer_email,
+        doc.event_id,
+        attachment_paths,
+        _phil_final_round_paths(name, application_id),
+    )
 
     # Interview Mode can be changed via "Modify The Schedule" (e.g. Offline
     # -> Online / Hybrid) — the original event then has no Teams meeting

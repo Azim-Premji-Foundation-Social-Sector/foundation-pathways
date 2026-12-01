@@ -1217,9 +1217,11 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
     applicant had one — an empty field is simply skipped.)
     Calibration (Associate Resource Person) → everything
 
-    "Base docs" = resume, application form, self declaration, MeritTrac
-    result. Health department candidates take no MeritTrac test, so it's
-    left out for them.
+    "Base docs" = resume, application form, MeritTrac result. Health
+    department candidates take no MeritTrac test, so it's left out for them.
+
+    Self Declaration goes with the FINAL rounds only (Leader Round-1/2/3 and
+    Calibration — self_declaration.is_final_round), same rule as every unit.
     """
     round_raw = str(interview_round or "").strip().lower()
     role_raw = str(applicant_role or "").strip().lower()
@@ -1242,7 +1244,11 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
     # Same Health bucket as _resolve_field_feedback_url (ARP excluded).
     is_health = "health" in dept_raw and "associate resource person" not in dept_raw
 
-    base = ["resume_upload", "application_forms", "self_declaration"]
+    from ms_calendar.api.self_declaration import is_final_round
+
+    base = ["resume_upload", "application_forms"]
+    if is_final_round("Field Registration Form", interview_round):
+        base.append("self_declaration")
 
     if is_calibration_arp:
         feedback = [

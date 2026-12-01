@@ -455,6 +455,11 @@ doc_events = {
         "validate": "ms_calendar.api.ms_field.set_field_interview_round",
         "after_insert": "ms_calendar.api.ms_field.move_field_status_to_scheduled",
     },
+    # Candidate submits the common Self Declaration → PDF in that unit's
+    # "Self Declaration Attach" field (sent with the Final Round invite).
+    "Foundation Self Declaration Form": {
+        "on_update": "ms_calendar.api.self_declaration.on_self_declaration_saved",
+    },
     "Phil Registration Form": {
         "validate": [
             "ms_calendar.api.ms_field.check_registration_duplicate_on_save",
@@ -844,6 +849,9 @@ after_migrate = [
     # Read-only "Updated Feedback" field on every Field feedback form (filled
     # through the dashboard's "Update feedback" link) — idempotent.
     "ms_calendar.api.feedback_update.ensure_feedback_update_fields",
+    # "Self Declaration Attach" field on the Phil / Health / Scholarship
+    # registration forms (+ same label on Field's / Enablers') — idempotent.
+    "ms_calendar.api.self_declaration.ensure_self_declaration_fields",
 ]
 
 # before_install = "ms_calendar.install.before_install"
