@@ -1,0 +1,33 @@
+name: CI
+
+# Runs .github/ci_check.py (no Frappe install needed, ~2 s) on every pull
+# request into the release branches and on every push to develop.
+on:
+  pull_request:
+    branches: [develop, Develop-UAT, Develop-live, main]
+  push:
+    branches: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: ms_calendar checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Syntax, app imports, hooks paths/assets, JSON, JS, no-submittable, secrets
+        run: python .github/ci_check.py
