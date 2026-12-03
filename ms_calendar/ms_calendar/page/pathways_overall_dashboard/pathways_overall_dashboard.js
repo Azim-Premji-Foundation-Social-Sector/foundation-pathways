@@ -67,8 +67,7 @@ function pod_voice_parse(text, units = []) {
 	// Tabs (headcount before dashboard: "headcount dashboard" means Headcount).
 	const TABS = [
 		['headcount', ['headcount', 'head count', 'head counts', 'headcount plan', 'hc plan', 'hc', 'head-count', 'hedcount']],
-		['funnel', ['hiring funnel', 'funnel', 'funnels']],
-		['analytics', ['analytics', 'analytic', 'analysis', 'analytical']],
+		['insights', ['recruitment analytics', 'offer stage analytics', 'offer analytics', 'hiring funnel', 'funnel', 'analytics', 'analytic', 'analysis']],
 		['timeline', ['timeline', 'time line', 'timelines']],
 		['guide', ['guide', 'user guide']],
 		['dash', ['dashboard', 'main dashboard', 'home', 'overview', 'main page', 'first page']]
@@ -345,9 +344,8 @@ class PathwaysOverallDashboard {
 				<div class="pod-tabs" role="tablist">
 					<button class="pod-tab is-on" data-tab="dash" role="tab" aria-selected="true">${__('Dashboard')}</button>
 					<button class="pod-tab" data-tab="headcount" role="tab" aria-selected="false" hidden>${__('Headcount')}</button>
-					<button class="pod-tab" data-tab="analytics" role="tab" aria-selected="false">${__('Analytics')}</button>
+					<button class="pod-tab" data-tab="insights" role="tab" aria-selected="false">${__('Recruitment Analytics')}</button>
 					<button class="pod-tab" data-tab="timeline" role="tab" aria-selected="false">${__('Timeline')}</button>
-					<button class="pod-tab" data-tab="funnel" role="tab" aria-selected="false">${__('Hiring Funnel')}</button>
 					<button class="pod-tab pod-tab-guide" data-tab="guide" role="tab" aria-selected="false">${__('Guide')}</button>
 				</div>
 				<div class="pod-voice-tools">
@@ -514,6 +512,10 @@ class PathwaysOverallDashboard {
 
 				<div class="pod-pane" data-pane="headcount" hidden>
 					<div class="pod-hc-tab" id="pod-hc-tab"></div>
+				</div>
+
+				<div class="pod-pane" data-pane="insights" hidden>
+					<div id="pod-ins"></div>
 				</div>
 
 				<div class="pod-pane" data-pane="guide" hidden>
@@ -1113,6 +1115,9 @@ class PathwaysOverallDashboard {
 			callback: (r) => {
 				const h = r.message;
 				if (!h || req !== this.hc_req) return;
+				// No creating Headcount Plans from the dashboard (2026-12-01): hides "+ New plan",
+				// every "+ Create" / "+ Create plan" link and "+ Create a FY … plan".
+				h.can_create = false;
 				this.hc = h;
 				s.fy = h.fy;
 				$t.find('#pod-hc-fy').html(h.years.map(y => `<option value="${this.esc(y)}" ${y === h.fy ? 'selected' : ''}>${this.esc(y)}</option>`).join(''));
@@ -1211,7 +1216,7 @@ class PathwaysOverallDashboard {
 					<button class="btn btn-xs btn-default pod-hc-guide-toggle">${guide_closed ? __('Show') : __('Hide')}</button>
 				</div>
 				<div class="pod-hc-guide-body">
-					${step(1, __('Planned'), __('The number each unit plans to hire this year, typed per department in the <b>Headcount Plan</b> form. Change it with <b>Edit plan</b> in the table, or start one with <b>+ New plan</b>.'))}
+					${step(1, __('Planned'), __('The number each unit plans to hire this year, typed per department in the <b>Headcount Plan</b> form. Change it with <b>Edit plan</b> in the table.'))}
 					${step(2, __('Offers · Joined · Declines (YTD)'), __('Applicants whose application date falls in {0} – {1}, by their status today. Offers = reached the offer stage; Joined = joined; Declines = declined the offer or did not join.', [this.fmt_date(h.from_date), this.fmt_date(h.to_date)]))}
 					${step(3, __('Open · % Filled'), __('Open = planned − joined for each department (never below 0), so one department joining extra does not hide another one\'s gap. % Filled = joined ÷ planned.'))}
 					<div class="pod-hc-step"><span class="pod-hc-step-n">4</span><div><b>${__('Status of each department')}</b>
@@ -2849,24 +2854,23 @@ class PathwaysOverallDashboard {
 			{ id: 'headcount', title: __('Headcount'), go: 'headcount', lead: __('The hiring plan for the year, per department, against offers and joining.'), rows: [
 				[__('Filters'), __('Financial year (April – March, changes at once), Units and Departments, then Apply. The page filter bar does not apply on this tab; Reset goes back to all units and departments.')],
 				[__('Applicants by department'), __('For each department: HC Plan, Total Applicants this year, where they are now (New, Select, Reject, In Process — same rules as the Dashboard top cards), Offer Accepted, Offer Declined and Total Joined. Pending = HC Plan − Total Joined (never below 0) = still to hire.')],
-				[__('This year vs last year'), __('HC Plan, Total Applicants, Offer Accepted, Offer Declined, Total Joined and Pending for this year and last year side by side, with the change (▲ / ▼, green = better, red = worse). "Compare with" picks any other year. A year with no Headcount Plan shows — for HC Plan and Pending; + Create starts that year\'s plan.')],
+				[__('This year vs last year'), __('HC Plan, Total Applicants, Offer Accepted, Offer Declined, Total Joined and Pending for this year and last year side by side, with the change (▲ / ▼, green = better, red = worse). "Compare with" picks any other year. A year with no Headcount Plan shows — for HC Plan and Pending.')],
 				[__('Cards'), __('Planned, Offers YTD, Joined YTD, Declines YTD, Open positions (planned − joined for each department, never below 0) and Not started (planned, no offer yet). Click a card to list the applicants or departments behind it.')],
 				[__('Plan vs joined · Biggest gaps'), __('Light bar = planned, dark bar = joined. Click a unit to narrow the tab to it. Biggest gaps lists the departments with the most positions still open.')],
 				[__('Plan table'), __('Unit → department with roles, planned, offers, joined, open and % filled, and a status: Not started, In progress, Filled, Over plan, Not in the plan or Plan only. Download Excel gives the same table in the team\'s summary layout.')],
-				[__('Changing the plan'), __('Click an HC Plan number to open that unit\'s Headcount Plan form (one per year and unit, typed per department), or + Create / + New plan to start one. All plans lists every plan. New roles from Job Openings appear under their department automatically.')],
+				[__('Changing the plan'), __('Click an HC Plan number to open that unit\'s Headcount Plan form (one per year and unit, typed per department). All plans lists every plan. New roles from Job Openings appear under their department automatically.')],
 				[__('How applicants are counted'), __('Application date inside the financial year, by the status they have today. Each applicant counts under the department on their registration; if that is empty, under the plan\'s only department or the department their role belongs to on Job Openings; otherwise under "Not in the plan".')]] },
-			{ id: 'analytics', title: __('Analytics'), go: 'analytics', lead: __('Trends and comparisons for management review.'), rows: [
-				[__('Management review'), __('The list at the top shows every review point and jumps to where it is answered.')],
-				[__('Conversion'), __('How many reach each step, by unit; offer acceptance by job and by unit.')],
-				[__('Time taken'), __('Days to each step, time spent per step, who the wait is on, and where time could be saved.')],
-				[__('People & process'), __('Sources and referrers, gender / education / age / home state / district type, interviewer select rates, interviewer comment themes (anonymised), decline and rejection reasons.')]] },
+			{ id: 'insights', title: __('Recruitment Analytics'), go: 'insights', lead: __('Management view of recruitment across all units, in two parts.'), rows: [
+				[__('Filters'), __('Today, Yesterday, Last 7 / 30 / 90 days, All time, or any From / To dates (Custom), and one unit or All units. They apply to both parts and to the downloads (chart 3 always shows the financial year from April); the page filter bar does not apply on this tab.')],
+				[__('Analytics & Hiring Funnel'), __('1 distribution across units (vs the average), 2 time to hire (application → offer, interview → offer, offer → IT team onboarding), 3 registration average and trend, 4 / 5 most and least applied unit with their jobs, 6 age groups, 7 recruiter performance.')],
+				[__('Offer Stage Analytics'), __('1 offers per unit, 2 offer status (Offered / Accepted / Declined / Joined), 3 gender per unit, 4 median offer cycle, 5 source of information, 6 posting location (from the Offer Letter).')],
+				[__('Reading a chart'), __('Each chart says what it shows, its (i) says how it is counted, and the Key point sums it up. Click a unit, job, bar or recruiter for the details behind it.')],
+				[__('Which date counts'), __('Registrations, jobs and age groups: application date. Offers and time to hire: the day the offer was made. Recruiter performance: the day the status was changed.')],
+				[__('Downloads'), __('Excel = every number, one sheet per chart (unit-wise and recruiter-wise). PPT = one slide per chart with editable charts. PDF = a report with every chart, its explanation and key point.')]] },
 			{ id: 'timeline', title: __('Timeline'), go: 'timeline', lead: __('Every applicant\'s journey, start to end.'), rows: [
 				[__('Six cards'), __('Click one to list that group below: Select, Reject, Offer process, Joined or New.')],
 				[__('List tools'), __('Sort, programme, stage, status, still in pipeline / ended, and days in pipeline narrow the list further.')],
 				[__('Click a name'), __('Opens the applicant\'s timeline: registration, every status change, interviews and feedback, in date order.')]] },
-			{ id: 'funnel', title: __('Hiring Funnel'), go: 'funnel', lead: __('How many applicants make it through each step.'), rows: [
-				[__('Funnel bars'), __('Registrations → CV shortlisted → leadership round → offer accepted → joined, with the share kept at each step.')],
-				[__('Detail tables'), __('Funnel by unit, interviews, feedback forms and all registrations — sort, search and export to CSV.')]] },
 			{ id: 'filters', title: __('Filters'), lead: __('The bar at the top of every tab except Headcount (it has its own) and this Guide.'), rows: [
 				[__('Applied from / To'), __('Application date range. The page opens on This year; the date buttons apply at once.')],
 				[__('Units … Stage'), __('Tick one or more, or leave empty for all. Units narrow the Sub-unit, Job code and Job opening lists.')],
@@ -3177,6 +3181,31 @@ class PathwaysOverallDashboard {
 		if (moved || (tab && !cmd.card)) done.push(__('Opened {0}', [$c.find(`.pod-tab[data-tab="${tab}"]`).text().trim()]));
 		const on_hc = this.tab === 'headcount';
 
+		// Recruitment Analytics has its own period / unit filters and two parts (offer / funnel).
+		if (this.tab === 'insights' && this.ins) {
+			const ins = this.ins, avail = (ins.d && ins.d.units_available) || [];
+			const low = heard.toLowerCase();
+			let reload = !!cmd.refresh;
+			if (cmd.units.length || cmd.all_units) {
+				const u = cmd.all_units ? null : avail.find(a => cmd.units.includes(a.label));
+				ins.state.unit = u ? u.key : '';
+				reload = true;
+				done.push(u ? __('Unit: {0}', [u.label]) : __('All units'));
+			}
+			if (['last30', 'last90'].includes(cmd.preset)) {
+				ins.state.preset = cmd.preset;
+				[ins.state.from, ins.state.to] = ins.range(cmd.preset);
+				reload = true;
+				done.push(cmd.preset === 'last30' ? __('Last 30 days') : __('Last 90 days'));
+			}
+			if (/offer/.test(low)) ins.state.part = 'offer';
+			else if (/funnel|hiring|recruiter|time to hire|age/.test(low)) ins.state.part = 'funnel';
+			if (cmd.refresh) done.push(__('Refreshing'));
+			if (reload) ins.load(!!cmd.refresh); else ins.draw();
+			this.voice_bubble(`<span class="pod-voice-ok">✓</span>${said}<span>${this.esc(done.join(' · '))}</span>`, 'is-ok', 4500);
+			return true;
+		}
+
 		// Units (and "all units") — the Headcount tab's own filter there, the page filter elsewhere.
 		if (cmd.units.length || cmd.all_units) {
 			if (on_hc && this.hc_ms) {
@@ -3261,7 +3290,7 @@ class PathwaysOverallDashboard {
 
 	voice_help() {
 		const rows = [
-			[__('Open a tab'), __('"open headcount", "show analytics", "go to timeline", "hiring funnel", "dashboard", "guide"')],
+			[__('Open a tab'), __('"open headcount", "recruitment analytics", "go to timeline", "dashboard", "guide"')],
 			[__('Units'), __('"show Field", "only Health and Grants", "open headcount for Field", "all units"')],
 			[__('Dates (Dashboard tabs)'), __('"this month", "last 30 days", "last 90 days", "this year", "all time"')],
 			[__('Headcount year'), __('"financial year 2024-25", "year 2025"')],
@@ -3281,6 +3310,8 @@ class PathwaysOverallDashboard {
 	}
 
 	show_tab(tab) {
+		// The old Analytics and Hiring Funnel tabs (removed 2026-12-01) live on in Recruitment Analytics (2026-12-03).
+		if (tab === 'analytics' || tab === 'funnel') tab = 'insights';
 		this.tab = tab;
 		const $c = this.$root;
 		$c.find('.pod-tab').each((_, b) => {
@@ -3288,10 +3319,14 @@ class PathwaysOverallDashboard {
 			$(b).toggleClass('is-on', on).attr('aria-selected', on ? 'true' : 'false');
 		});
 		$c.find('.pod-pane').each((_, p) => { p.hidden = $(p).data('pane') !== tab; });
-		// The Guide has nothing to filter, and Headcount has its own filters (year / units /
-		// departments), so the page filter bar steps aside on both.
-		$c.find('.pod-filters').prop('hidden', tab === 'guide' || tab === 'headcount');
+		// The Guide has nothing to filter; Headcount (year / units / departments) and Recruitment
+		// Analytics (period / unit) have their own filters, so the page filter bar steps aside on those.
+		$c.find('.pod-filters').prop('hidden', ['guide', 'headcount', 'insights'].includes(tab));
 		if (tab === 'guide') this.render_guide_tab();
+		if (tab === 'insights') {
+			this.ins = this.ins || new PodInsights(this, $c.find('#pod-ins'));
+			this.ins.show();
+		}
 		if (tab === 'headcount' && this.data && (this.hc_dirty || !this.hc)) this.render_hc_tab();
 		if (tab === 'timeline' && this.tl_dirty && this.data) this.render_tl_list();
 		if (tab === 'funnel' && this.fun_dirty && this.data) this.render_funnel_tab();
@@ -5639,4 +5674,1638 @@ const POD_CSS = `
 @container podpane (max-width: 1000px) { .pod-hc-grid { grid-template-columns:minmax(0,1fr); } .pod-hc-filters .pod-filter-row { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 @container podpane (max-width: 560px) { .pod-hc-bar { grid-template-columns:minmax(0,1fr) 120px; } .pod-hc-track { grid-column:1 / -1; grid-row:2; } .pod-hc-filters .pod-filter-row { grid-template-columns:minmax(0,1fr); } }
 @media (prefers-reduced-motion: reduce) { .pod-hc-caret, .pod-hc-dept.is-flash td { transition:none; } }
+`;
+
+// ════════════════════════════════════════════════════════════════════════
+// Recruitment Analytics tab (2026-12-03)
+//
+// One tab with two parts (management requirement "Overall Dashboard –
+// Analytics & Hiring Funnel Enhancement"):
+//   1. Analytics & Hiring Funnel   2. Offer Stage Analytics
+// Own filter bar (period + one unit / all units) shared by both parts, and
+// Excel / PowerPoint / PDF downloads of exactly what is on screen.
+//
+// Every chart is described once as a "spec": title, what it shows, how it
+// is counted, a key point written from the numbers, the chart data and an
+// optional table. The PDF picture and the native (editable) PowerPoint
+// chart are drawn from the spec; on screen a spec may use a richer layout
+// (ranked lists, map, stat boxes) built from the same numbers.
+// Data: insights.get_insights (server, cached 10 min).
+// ════════════════════════════════════════════════════════════════════════
+const POD_INS_API = 'ms_calendar.ms_calendar.page.pathways_overall_dashboard.insights.';
+// Shipped with the app (public/js/lib) and loaded only when a download is clicked.
+const POD_INS_LIBS = {
+	pdf: { src: '/assets/ms_calendar/js/lib/jspdf.umd.min.js', ready: () => window.jspdf && window.jspdf.jsPDF },
+	ppt: { src: '/assets/ms_calendar/js/lib/pptxgen.bundle.js', ready: () => window.PptxGenJS }
+};
+const POD_INS_PRESETS = [
+	['today', __('Today')], ['yesterday', __('Yesterday')], ['last7', __('Last 7 days')],
+	['last30', __('Last 30 days')], ['last90', __('Last 90 days')], ['all', __('All time')], ['custom', __('Custom')]
+];
+const POD_INS_ICONS = {
+	xlsx: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 12 6 6M15 12l-6 6"/>',
+	ppt: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/>',
+	pdf: '<path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/>',
+	refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>'
+};
+const POD_INS_OFFER_COLORS = { awaiting: '#B7651B', accepted: '#256ABF', declined: '#B83232', joined: '#2F7D4F' };
+const POD_INS_GENDER = [['Female', '#6250D6'], ['Male', '#1BAF7A'], ['Other', '#EDA100'], ['Not given', '#B8C2CC']];
+const POD_INS_TTH_COLORS = { to_offer: '#2A78D6', iv_to_offer: '#1BAF7A', to_it: '#7C3AED' };
+const POD_INS_TALLY = [
+	['new', __('New'), '#8A96A3'], ['select', __('Select'), '#2C5F8A'], ['process', __('In Process'), '#256ABF'],
+	['offer', __('Offer Process'), '#B7651B'], ['joined', __('Joined'), '#2F7D4F'], ['reject', __('Reject'), '#B83232']
+];
+const POD_INS_AGE_ORDER = ['18-24', '25-29', '30-34', '35-39', '40-49', '50+'];
+const POD_INS_PRINT = { text: '#1A2B3C', muted: '#5B6B7B', grid: '#E4E9EF', bg: '#FFFFFF', font: 'Arial, Helvetica, sans-serif' };
+const POD_INS_SCREEN = { text: 'var(--text)', muted: 'var(--muted)', grid: 'var(--grid)', bg: 'var(--bg)', font: 'inherit' };
+const POD_INS_REC_SORT = [
+	['handled', __('Applicants handled')], ['forward', __('Moved forward')], ['rejected', __('Rejected')],
+	['offers', __('Offers released')], ['joined', __('Joined')], ['conversion', __('Conversion')],
+	['median_days', __('Fastest response')]
+];
+
+class PodInsights {
+	constructor(host, $el) {
+		this.host = host;
+		this.$el = $el;
+		this.state = this.saved_state();
+		this.rec_sort = 'handled';
+		this.d = null;
+		this.req = 0;
+		this.render_shell();
+	}
+
+	esc(v) { return this.host.esc(v); }
+	n(v) { return this.host.n(v); }
+	pct(a, b) { return b ? Math.round((a / b) * 1000) / 10 : 0; }
+	r1(v) { return Math.round(v * 10) / 10; }
+	days(v) { return v === null || v === undefined ? '—' : __('{0} days', [this.n(this.r1(v))]); }
+	median(vals) {
+		const a = vals.filter(v => v !== null && v !== undefined).sort((x, y) => x - y);
+		if (!a.length) return null;
+		const m = Math.floor(a.length / 2);
+		return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+	}
+	avg(vals) {
+		const a = vals.filter(v => v !== null && v !== undefined);
+		return a.length ? this.r1(a.reduce((s, v) => s + v, 0) / a.length) : null;
+	}
+	cnt(vals) { return vals.filter(v => v !== null && v !== undefined).length; }
+	ucolor(p) { return POD_PROGRAM_COLORS[p] || '#6B7A8A'; }
+	ulabel(p) { const u = ((this.d || {}).units_available || []).find(x => x.key === p); return u ? u.label : p; }
+	icon(k) { return `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${POD_INS_ICONS[k]}</svg>`; }
+	dot(c) { return `<i class="pins-dot" style="background:${c}"></i>`; }
+
+	// The period, unit and part chosen last time (this browser), else the last 30 days.
+	saved_state() {
+		let v = {};
+		try { v = JSON.parse(localStorage.getItem('pod_ins_state') || '{}') || {}; } catch (e) { v = {}; }
+		const ok = POD_INS_PRESETS.some(p => p[0] === v.preset);
+		const preset = ok ? v.preset : 'last30';
+		const custom = preset === 'custom' && /^\d{4}-\d{2}-\d{2}$/.test(v.from || '') && /^\d{4}-\d{2}-\d{2}$/.test(v.to || '');
+		const [from, to] = custom ? [v.from, v.to] : this.range(preset === 'custom' ? 'last30' : preset);
+		return { preset: preset === 'custom' && !custom ? 'last30' : preset, from, to,
+			unit: typeof v.unit === 'string' ? v.unit : '', part: v.part === 'offer' ? 'offer' : 'funnel' };
+	}
+
+	save_state() {
+		const s = this.state;
+		try { localStorage.setItem('pod_ins_state', JSON.stringify({ preset: s.preset, from: s.from, to: s.to, unit: s.unit, part: s.part })); } catch (e) { /* private mode */ }
+	}
+
+	// One step wider than the current period (for empty cards): → last 90 days → all time.
+	wider() {
+		return ['today', 'yesterday', 'last7', 'last30'].includes(this.state.preset) ? ['last90', __('Show last 90 days')] : ['all', __('Show all time')];
+	}
+
+	set_preset(p) {
+		this.state.preset = p;
+		[this.state.from, this.state.to] = this.range(p);
+		this.load();
+	}
+
+	range(p) {
+		const today = frappe.datetime.get_today();
+		const d = (n) => frappe.datetime.add_days(today, n);
+		switch (p) {
+			case 'today': return [today, today];
+			case 'yesterday': return [d(-1), d(-1)];
+			case 'last7': return [d(-6), today];
+			case 'last90': return [d(-89), today];
+			case 'all': return [null, today];
+			default: return [d(-29), today];
+		}
+	}
+
+	// ── layout ─────────────────────────────────────────────────────────────
+	render_shell() {
+		this.$el.html(`<style>${POD_INS_CSS}</style>
+			<div class="pins">
+				<div class="pins-bar">
+					<div class="pins-seg" role="group" aria-label="${__('Period')}">
+						${POD_INS_PRESETS.map(([k, l]) => `<button type="button" class="pins-preset" data-p="${k}">${l}</button>`).join('')}
+					</div>
+					<div class="pins-custom" title="${__('Pick any dates: the period changes to Custom')}">
+						<label class="pins-date-l">${__('From')}<input type="date" class="pins-from"></label>
+						<label class="pins-date-l">${__('To')}<input type="date" class="pins-to"></label>
+					</div>
+					<label class="pins-unit-l">${__('Unit')}
+						<select class="pins-unit"><option value="">${__('All units')}</option></select></label>
+					<button class="pins-btn pins-icon-btn pins-refresh" title="${__('Fetch fresh numbers')}" aria-label="${__('Refresh')}">${this.icon('refresh')}</button>
+				</div>
+				<div class="pins-parts">
+					<div class="pins-parts-t" role="tablist">
+						<button type="button" class="pins-part" data-part="funnel" role="tab">${__('Analytics & Hiring Funnel')}</button>
+						<button type="button" class="pins-part" data-part="offer" role="tab">${__('Offer Stage Analytics')}</button>
+					</div>
+					<div class="pins-dl">
+						<span class="pins-dl-l">${__('Download')}</span>
+						<button class="pins-btn" data-dl="xlsx" title="${__('Every number behind both parts, one sheet per chart, unit-wise and recruiter-wise')}">${this.icon('xlsx')}${__('Excel')}</button>
+						<button class="pins-btn" data-dl="ppt" title="${__('One slide per chart (editable charts) with the key points')}">${this.icon('ppt')}${__('PowerPoint')}</button>
+						<button class="pins-btn" data-dl="pdf" title="${__('A report with every chart, its explanation and key point')}">${this.icon('pdf')}${__('PDF')}</button>
+					</div>
+				</div>
+				<div class="pins-body"><div class="pod-empty">${__('Loading…')}</div></div>
+			</div>`);
+		const $c = this.$el;
+		$c.find('.pins-preset').on('click', (e) => {
+			const p = String($(e.currentTarget).attr('data-p'));
+			this.state.preset = p;
+			if (p === 'custom') {
+				// Custom keeps the dates on screen until you change one of them.
+				Object.assign(this.state, { from: this.d ? this.d.from_date : this.state.from, to: this.d ? this.d.to_date : this.state.to });
+				this.mark();
+				$c.find('.pins-from').trigger('focus');
+				return;
+			}
+			[this.state.from, this.state.to] = this.range(p);
+			this.load();
+		});
+		// Changing either date loads that range at once (as Custom).
+		$c.find('.pins-from, .pins-to').on('change', () => {
+			let f = $c.find('.pins-from').val(), t = $c.find('.pins-to').val();
+			if (!f || !t) return;
+			if (f > t) [f, t] = [t, f];
+			if (this.state.preset === 'custom' && f === this.state.from && t === this.state.to && this.d) return;
+			Object.assign(this.state, { preset: 'custom', from: f, to: t });
+			this.load();
+		});
+		$c.find('.pins-unit').on('change', (e) => { this.state.unit = $(e.currentTarget).val() || ''; this.load(); });
+		$c.find('.pins-refresh').on('click', () => this.load(true));
+		$c.find('.pins-part').on('click', (e) => { this.state.part = String($(e.currentTarget).attr('data-part')); this.save_state(); this.draw(); });
+		$c.find('[data-dl]').on('click', (e) => this.download(String($(e.currentTarget).attr('data-dl'))));
+		this.mark();
+	}
+
+	mark() {
+		const $c = this.$el, s = this.state;
+		$c.find('.pins-preset').each((_, b) => $(b).toggleClass('is-on', $(b).attr('data-p') === s.preset));
+		// The dates always show the period on screen (All time: from the first application).
+		const all = s.preset === 'all', got = all && this.d && this.d.all_time;
+		$c.find('.pins-from').val(all ? (got ? this.d.from_date : '') : s.from || '');
+		$c.find('.pins-to').val(all ? (got ? this.d.to_date : s.to || '') : s.to || '');
+		$c.find('.pins-part').each((_, b) => {
+			const on = $(b).attr('data-part') === s.part;
+			$(b).toggleClass('is-on', on).attr('aria-selected', on ? 'true' : 'false');
+		});
+	}
+
+	show() { if (!this.d) this.load(); }
+
+	load(refresh = false) {
+		const s = this.state, req = ++this.req;
+		this.save_state();
+		this.mark();
+		this.$el.find('.pins').addClass('is-loading');
+		frappe.call({
+			method: POD_INS_API + 'get_insights',
+			args: { from_date: s.from || '', to_date: s.to || '', unit: s.unit, refresh: refresh ? 1 : 0, all_time: s.preset === 'all' ? 1 : 0 },
+			callback: (r) => {
+				if (req !== this.req) return;
+				this.$el.find('.pins').removeClass('is-loading');
+				this.d = r.message;
+				if (s.unit && !(this.d.units_available || []).some(u => u.key === s.unit)) { s.unit = ''; this.load(); return; }
+				const $u = this.$el.find('.pins-unit');
+				$u.html(`<option value="">${__('All units')}</option>` + (this.d.units_available || []).map(u =>
+					`<option value="${this.esc(u.key)}" ${u.key === s.unit ? 'selected' : ''}>${this.esc(u.label)}</option>`).join(''));
+				this.draw();
+			},
+			error: () => { if (req === this.req) this.$el.find('.pins').removeClass('is-loading'); }
+		});
+	}
+
+	scope_text() {
+		const d = this.d, s = this.state;
+		const preset = (POD_INS_PRESETS.find(p => p[0] === s.preset) || [])[1] || '';
+		const dates = d.from_date === d.to_date ? this.host.fmt_date(d.from_date)
+			: `${this.host.fmt_date(d.from_date)} – ${this.host.fmt_date(d.to_date)}`;
+		return { preset: s.preset === 'custom' ? __('Custom range') : preset, dates,
+			unit: d.unit ? this.ulabel(d.unit) : __('All units'), days: d.days };
+	}
+
+	draw() {
+		if (!this.d) return;
+		this.mark();
+		const sc = this.scope_text();
+		const part = this.state.part;
+		const kpis = part === 'funnel' ? this.funnel_kpis() : this.offer_kpis();
+		const specs = part === 'funnel' ? this.funnel_specs() : this.offer_specs();
+		this.specs = specs;
+		const title = part === 'funnel' ? __('Analytics & Hiring Funnel') : __('Offer Stage Analytics');
+		const lead = part === 'funnel'
+			? __('Who applies, to which units and jobs, how old they are, how long hiring takes and how each recruiter moves candidates.')
+			: __('Every offer made in the period: how many, where each stands now, who got them, how long the cycle takes, where candidates came from and where they will be posted.');
+		const n_reg = (this.d.units || []).reduce((a, u) => a + u.reg, 0), n_off = (this.d.offers || []).length;
+		const thin = this.state.preset !== 'all' && (part === 'funnel' ? n_reg < 30 : n_off < 10);
+		const [wp, wl] = this.wider();
+		const few = part === 'funnel'
+			? (n_reg ? __('Only {0} applications in this period, so some charts are thin.', [this.n(n_reg)]) : __('No applications in this period.'))
+			: (n_off ? __('Only {0} offers in this period, so some charts are thin.', [this.n(n_off)]) : __('No offers in this period.'));
+		const hint = thin ? `<div class="pins-banner-hint">${this.esc(few)}
+			<button type="button" class="pins-btn pins-btn-sm" data-widen="${wp}">${this.esc(wl)}</button></div>` : '';
+		this.$el.find('.pins-body').html(`
+			<div class="pins-banner">
+				<div><div class="pins-banner-t">${this.esc(title)}</div>
+					<div class="pins-banner-s">${this.esc(sc.unit)} · ${this.esc(sc.preset)}${this.state.preset === 'all' || this.state.preset === 'custom' ? '' : ''} · ${this.esc(sc.dates)} (${this.esc(sc.days === 1 ? __('1 day') : __('{0} days', [this.n(sc.days)]))})</div>
+					<div class="pins-banner-l">${this.esc(lead)}</div>${hint}</div>
+				<div class="pins-banner-u">${this.esc(__('Updated {0}', [String(this.d.generated_at || '').slice(11, 16)]))}</div>
+			</div>
+			<div class="pins-kpis">${kpis.map(k => this.kpi_html(k)).join('')}</div>
+			<div class="pins-grid">${specs.map(sp => this.card_html(sp)).join('')}</div>`);
+		this.bind();
+	}
+
+	kpi_html(k) {
+		return `<div class="pins-kpi ${k.click ? 'is-click' : ''}" style="--k:${k.color || '#6B7A8A'}" ${k.click ? `data-kpi="${this.esc(k.id)}" tabindex="0" role="button"` : ''}>
+			<div class="pins-kpi-l"><span>${this.esc(k.label)}</span>${this.host.info_html(k.tip)}</div>
+			<div class="pins-kpi-v" title="${this.esc(k.value)}">${this.esc(k.value)}</div>
+			<div class="pins-kpi-s">${this.esc(k.sub || '')}</div></div>`;
+	}
+
+	legend_html(items) {
+		return items && items.length ? `<div class="pins-legend">${items.map(x =>
+			`<span>${this.dot(x.color)}${this.esc(x.label)}</span>`).join('')}</div>` : '';
+	}
+
+	card_html(sp) {
+		const info = `${sp.about}\n\n${__('How it is counted')}: ${sp.how}`;
+		let body;
+		if (sp.empty) {
+			const [wp, wl] = this.wider();
+			body = `<div class="pins-empty"><div>${this.esc(sp.empty)}</div>${this.state.preset === 'all' ? ''
+				: `<button type="button" class="pins-btn pins-btn-sm" data-widen="${wp}">${this.esc(wl)}</button>`}</div>`;
+		}
+		else if (sp.screen) body = sp.screen();
+		else body = `<div class="pins-chart">${this.svg(sp, POD_INS_SCREEN, sp.size)}</div>` +
+			(sp.table && sp.table.rows.length && sp.screen_table !== false ? this.table_html(sp.table) : '');
+		return `<section class="pins-card is-${sp.layout || 'half'}" data-spec="${this.esc(sp.id)}">
+			<header class="pins-card-h">
+				<div class="pins-card-tt">
+					<div class="pins-card-t"><span class="pins-no">${this.esc(sp.no)}</span><span>${this.esc(sp.title)}</span>${this.host.info_html(info)}</div>
+					<div class="pins-card-sub">${this.esc(sp.sub || sp.about)}</div>
+				</div>
+				${sp.empty ? '' : this.legend_html(sp.legend)}
+				${sp.action && !sp.empty ? `<button class="pins-btn pins-btn-sm pins-act">${this.esc(sp.action)}</button>` : ''}
+			</header>
+			<div class="pins-card-b">${body}</div>
+			${sp.point && !sp.empty ? `<div class="pins-note"><b>${__('Key point')}:</b> ${this.esc(sp.point)}</div>` : ''}
+		</section>`;
+	}
+
+	// A table cell may be a value, or { v, s } = value with a small second line (e.g. a share).
+	cell_txt(v) {
+		if (v === null || v === undefined) return '—';
+		if (typeof v === 'object') return v.s ? `${v.v} (${v.s})` : String(v.v);
+		return String(v);
+	}
+
+	table_html(t) {
+		// A column is right-aligned when every filled cell in it is a number / % / days.
+		const numeric = (v) => /^[—\-]?$|^[\d.,]+\s*(%|days?|d)?(\s*\(.*\))?(\s*·\s*n\s*[\d,]+)?$/.test(this.cell_txt(v).trim());
+		const num = t.head.map((_, i) => i > 0 && t.rows.every(r => numeric(r[i])));
+		const cell = (v, i, ri, tag = 'td') => {
+			const dot = i === 0 && t.dots && t.dots[ri] ? this.dot(t.dots[ri]) : '';
+			const html = v && typeof v === 'object'
+				? `<span class="pins-cv">${this.esc(v.v)}</span>${v.s ? `<small class="pins-cs">${this.esc(v.s)}</small>` : ''}`
+				: this.esc(v === null || v === undefined ? '—' : v);
+			return `<${tag} class="${num[i] ? 'n' : ''}" title="${this.esc(this.cell_txt(v))}">${dot}${html}</${tag}>`;
+		};
+		return `<div class="pins-tbl-wrap ${t.tall ? 'is-tall' : ''}"><table class="pins-tbl">
+			<thead><tr>${t.head.map((h, i) => `<th class="${num[i] ? 'n' : ''}">${this.esc(h)}</th>`).join('')}</tr></thead>
+			<tbody>${t.rows.map((r, ri) => `<tr ${t.click ? `class="is-click" data-row="${ri}" tabindex="0"` : ''}>${r.map((v, i) => cell(v, i, ri)).join('')}</tr>`).join('')}</tbody>
+			${t.foot ? `<tfoot><tr>${t.foot.map((v, i) => cell(v, i, -1)).join('')}</tr></tfoot>` : ''}
+		</table></div>`;
+	}
+
+	// Ranked rows (most / least applied): number badge, name, bar, count + share, one detail line.
+	ranked_html(rows) {
+		return `<div class="pins-rank">${rows.map(r => `
+			<button type="button" class="pins-rank-r" data-rank="${this.esc(r.key)}">
+				<span class="pins-rank-no" style="background:${r.color}">${r.rank}</span>
+				<span class="pins-rank-m"><b>${this.esc(r.title)}</b>
+					<span class="pins-rank-bar"><i style="width:${Math.max(1, r.bar * 100)}%;background:${r.color}"></i></span>
+					${r.sub ? `<small>${r.sub}</small>` : ''}</span>
+				<span class="pins-rank-v"><b>${this.esc(this.n(r.n))}</b><small>${r.pct}%</small></span>
+				<span class="pins-rank-go" aria-hidden="true">›</span>
+			</button>`).join('')}</div>`;
+	}
+
+	bind() {
+		const $b = this.$el.find('.pins-body');
+		const $tip = this.host.$root.find('#pod-tip');
+		const tipon = (e, html) => $tip.html(html).css({ display: 'block', left: e.clientX + 14, top: e.clientY + 14 });
+		$b.find('[data-tip-html]').on('mousemove', (e) => tipon(e, $(e.currentTarget).attr('data-tip-html'))).on('mouseleave', () => $tip.hide());
+		const spec = (el) => (this.specs || []).find(s => s.id === $(el).closest('[data-spec]').attr('data-spec'));
+		$b.find('[data-cat]').on('click', (e) => {
+			$tip.hide();
+			const sp = spec(e.currentTarget);
+			if (sp && sp.click) sp.click(String($(e.currentTarget).attr('data-cat')), String($(e.currentTarget).attr('data-series') || ''));
+		});
+		$b.find('[data-rank]').on('click', (e) => {
+			const sp = spec(e.currentTarget);
+			if (sp && sp.rank_click) sp.rank_click(String($(e.currentTarget).attr('data-rank')));
+		});
+		$b.find('[data-widen]').on('click', (e) => this.set_preset(String($(e.currentTarget).attr('data-widen'))));
+		$b.find('.pins-act').on('click', (e) => { const sp = spec(e.currentTarget); if (sp && sp.act) sp.act(); });
+		$b.find('tr[data-row]').on('click keydown', (e) => {
+			if (e.type === 'keydown' && e.key !== 'Enter') return;
+			const sp = spec(e.currentTarget);
+			if (sp && sp.table && sp.table.click) sp.table.click(+$(e.currentTarget).attr('data-row'));
+		});
+		$b.find('[data-kpi]').on('click keydown', (e) => {
+			if (e.type === 'keydown' && e.key !== 'Enter') return;
+			const k = (this.kpis || []).find(x => x.id === $(e.currentTarget).attr('data-kpi'));
+			if (k && k.click) k.click();
+		});
+		(this.specs || []).forEach(sp => {
+			if (sp.after && !sp.empty) sp.after($b.find(`[data-spec="${sp.id}"]`), tipon, $tip);
+		});
+	}
+
+	// ── Part 1: Analytics & Hiring Funnel ──────────────────────────────────
+	months() { return Math.max(1, (this.d.days || 1) / 30.44); }
+
+	funnel_kpis() {
+		const d = this.d, units = d.units || [], offers = d.offers || [];
+		const total = units.reduce((s, u) => s + u.reg, 0);
+		const jobs = (d.jobs || []).length;
+		const recs = d.recruiters || [];
+		const per = d.days >= 60
+			? { v: this.n(this.r1(total / this.months())), s: __('per month · {0} per week', [this.n(this.r1((total / d.days) * 7))]) }
+			: { v: this.n(this.r1(total / d.days)), s: __('per day · {0} per week', [this.n(this.r1((total / d.days) * 7))]) };
+		const st = (k) => ({ m: this.median(offers.map(o => o[k])), n: this.cnt(offers.map(o => o[k])) });
+		const t1 = st('to_offer'), t2 = st('iv_to_offer'), t3 = st('to_it');
+		this.kpis = [
+			{ id: 'reg', label: __('Total applications'), value: this.n(total), color: '#2A78D6',
+				sub: __('{0} units · {1} jobs', [units.length, this.n(jobs)]),
+				tip: __('Candidates who registered (application date) in the period, in the units shown. Click for the list.'),
+				click: total ? () => this.drill_regs(__('Applications'), {}) : null },
+			{ id: 'avg', label: __('Average registrations'), value: per.v, sub: per.s, color: '#7C5CC4',
+				tip: __('Registrations ÷ months (or days, for periods under 60 days) in the period.') },
+			{ id: 'tth', label: __('Time to hire'), value: this.days(t1.m), color: '#B7651B',
+				sub: __('median · new applicant → offer · {0} offers', [this.n(t1.n)]),
+				tip: __('Half the offers made in the period took fewer days than this from the application date, half took more.') },
+			{ id: 'iv', label: __('Interview → offer'), value: this.days(t2.m), color: '#1BAF7A',
+				sub: __('median · {0} offers', [this.n(t2.n)]),
+				tip: __('Days from the first interview (not cancelled) to the offer.') },
+			{ id: 'it', label: __('Offer → IT team'), value: this.days(t3.m), color: '#6250D6',
+				sub: __('median onboarding · {0} candidates', [this.n(t3.n)]),
+				tip: __('Days from the offer to the IT team onboarding email (status IT Email Sent / IT Team).') },
+			{ id: 'rec', label: __('Recruiters'), value: this.n(recs.length), color: '#6B7A8A',
+				sub: __('{0} offers released', [this.n(recs.reduce((s, r) => s + r.offers, 0))]),
+				tip: __('People who changed an applicant\'s Application Status in the period (automatic system changes are left out).') }
+		];
+		return this.kpis;
+	}
+
+	funnel_specs() {
+		const d = this.d, units = d.units || [], one = !!d.unit;
+		const total = units.reduce((s, u) => s + u.reg, 0);
+		const avg = units.length ? total / units.length : 0;
+		const months = this.months();
+		const jobs_of = (p) => (d.jobs || []).filter(j => j.program === p);
+		const specs = [];
+		const none = __('No applications in this period.');
+
+		// 1. distribution across units: donut + table
+		const ranked = units.slice().sort((a, b) => b.reg - a.reg);
+		const top = ranked[0];
+		const all_jobs = (d.jobs || []).length;
+		const dist = {
+			id: 'dist', no: '1', title: __('Application distribution across units'), layout: 'half',
+			sub: __('Share of all applications · average per job and per month · click a unit for its details'),
+			about: __('How many candidates applied to each unit in the period, its share of all applications, how many jobs it had and the average per job and per month, against the average per unit.'),
+			how: __('Registrations whose application date is in the period, per unit. Jobs = different role + job code combinations applied for. Average per unit = all applications ÷ units shown.'),
+			type: 'donut', center: __('applications'), noun: __('Applications'),
+			cats: units.map(u => ({ key: u.program, label: u.unit, color: this.ucolor(u.program) })), values: units.map(u => [u.reg]),
+			point: !total ? '' : one ? __('{0} received {1} applications for {2} jobs in this period.', [top.unit, this.n(top.reg), jobs_of(top.program).length])
+				: __('{0} received the most: {1} applications ({2}% of all), {3}× the average of {4} per unit.',
+					[top.unit, this.n(top.reg), this.pct(top.reg, total), avg ? this.r1(top.reg / avg) : 0, this.n(Math.round(avg))]),
+			table: { head: [__('Unit'), __('Applications'), __('Share'), __('Jobs'), __('Avg / job'), __('Avg / month')],
+				dots: units.map(u => this.ucolor(u.program)), click: (i) => this.unit_popup(units[i].program),
+				rows: units.map(u => {
+					const jn = jobs_of(u.program).length;
+					return [u.unit, this.n(u.reg), `${this.pct(u.reg, total)}%`, this.n(jn), jn ? this.n(this.r1(u.reg / jn)) : '—', this.n(this.r1(u.reg / months))];
+				}),
+				foot: units.length > 1 ? [__('All units'), this.n(total), '100%', this.n(all_jobs), all_jobs ? this.n(this.r1(total / all_jobs)) : '—', this.n(this.r1(total / months))] : null },
+			empty: total ? '' : none,
+			click: (p) => this.unit_popup(p)
+		};
+		dist.screen = () => `<div class="pins-chart pins-donut-w">${this.svg(dist, POD_INS_SCREEN, { W: 560, H: 200 })}</div>${this.table_html(dist.table)}`;
+		specs.push(dist);
+
+		// 2. time to hire: three steps, per unit
+		const offers = d.offers || [];
+		const M = [['to_offer', __('New applicant → offer')], ['iv_to_offer', __('Interview → offer')], ['to_it', __('Offer → IT team (onboarding)')]];
+		const by = (p) => offers.filter(o => !p || o.program === p);
+		const tunits = units.filter(u => by(u.program).length);
+		const tcats = (one || tunits.length < 2 ? [] : [{ key: '', label: __('All units') }]).concat(tunits.map(u => ({ key: u.program, label: u.unit })));
+		const tseries = M.map(([k, l]) => ({ key: k, label: l, color: POD_INS_TTH_COLORS[k] }));
+		const med_of = (key, p) => this.median(by(p).map(o => o[key]));
+		const est = offers.filter(o => o.est).length;
+		const fastest = tunits.map(u => [u.unit, med_of('to_offer', u.program)]).filter(x => x[1] !== null).sort((a, b) => a[1] - b[1])[0];
+		const m_all = med_of('to_offer');
+		specs.push({
+			id: 'tth', no: '2', title: __('Time to hire'), layout: 'half',
+			sub: __('Median days for each step, by unit · click a unit for its offers'),
+			about: __('How many days each part of hiring takes, for offers made in the period: application to offer, first interview to offer, and offer to the IT team onboarding email. Application → Joined is not used.'),
+			how: __('Median days (half took less, half took more). Offer day = the day the Application Status first changed to an offer status. Interview = the first interview on the Interview Schedule that was not cancelled. IT team onboarding = the day the status changed to IT Email Sent / IT Team. Offers without a recorded status change use the offer date on the Offer Letter / Field Document Collection, else the day the record was last updated (estimate).'),
+			type: 'vbars', cats: tcats, series: tseries, legend: tseries, suffix: __('d'),
+			values: tcats.map(c => M.map(([k]) => med_of(k, c.key || null))),
+			point: m_all === null ? '' : __('Application → offer takes a median of {0}{1}. Based on {2}.', [this.days(m_all),
+				fastest && tunits.length > 1 ? __('; {0} is quickest at {1}', [fastest[0], this.days(fastest[1])]) : '',
+				M.map(([k, l]) => `${l}: ${this.n(this.cnt(offers.map(o => o[k])))}`).join(' · ')]) +
+				(est ? ' ' + __('{0} of {1} offer days are estimates (no recorded status change).', [this.n(est), this.n(offers.length)]) : ''),
+			table: { head: [__('Unit')].concat(M.map(m => m[1])), screen: false,
+				rows: tcats.map(c => [c.label].concat(M.map(([k]) => this.tth_cell(by(c.key || null), k)))) },
+			screen_table: false,
+			empty: offers.length ? '' : __('No offers made in this period, so there is nothing to time yet.'),
+			click: (p) => this.offers_popup(p ? __('Offers · {0}', [this.ulabel(p)]) : __('All offers'), o => !p || o.program === p)
+		});
+
+		// 3. registration average: month by month through the financial year (April – March)
+		const fy = this.fy_series();
+		const fpeak = fy.total.reduce((b, v, i) => v > b[1] ? [i, v] : b, [-1, 0]);
+		const favg = fy.cats.length ? fy.sum / fy.cats.length : 0;
+		const regavg = {
+			id: 'regavg', no: '3', title: __('Candidate registration average'), layout: 'full', size: { W: 1160, H: 300 },
+			sub: __('Financial year {0} (from April) · applications per month by unit · dashed line = average per month · click a bar for its list', [fy.label]),
+			about: __('How many candidates registered each month of the financial year {0}, from April up to {1}, unit by unit, with the average per month, to show busy and quiet months.', [fy.label, this.host.fmt_date(fy.to)]),
+			how: __('Registrations counted on their application date, by month, from 1 April {0} to the last day of the period chosen. Average per month = registrations ÷ months shown (the current month counts even if it is not over yet).', [fy.label.slice(0, 4)]),
+			type: 'vbars', stacked: true, cats: fy.cats, series: fy.series, values: fy.values,
+			legend: fy.series.length > 1 ? fy.series : null,
+			ref: fy.cats.length > 1 && fy.sum ? { value: favg, label: __('Average {0} / month', [this.n(Math.round(favg))]) } : null,
+			point: fy.sum ? __('Financial year {0} so far: {1} applications, an average of {2} a month; the busiest month was {3} with {4}.',
+				[fy.label, this.n(fy.sum), this.n(Math.round(favg)), fpeak[0] >= 0 ? fy.cats[fpeak[0]].full : '—', this.n(fpeak[1])]) : '',
+			table: { head: [__('Unit'), __('Applications (FY {0})', [fy.label]), __('Average per month'), __('Busiest month')],
+				dots: fy.series.map(x => x.color),
+				rows: fy.series.map((x, j) => {
+					const col = fy.values.map(r => r[j]);
+					const n = col.reduce((a, v) => a + v, 0);
+					const bi = col.reduce((bb, v, i) => v > bb[1] ? [i, v] : bb, [-1, 0]);
+					return [x.label, this.n(n), this.n(Math.round(n / Math.max(1, fy.cats.length))), bi[0] >= 0 ? `${fy.cats[bi[0]].full} (${this.n(bi[1])})` : '—'];
+				}) },
+			screen_table: false,
+			empty: fy.sum ? '' : __('No applications in this financial year yet.'),
+			click: (k) => { const m = fy.cats.find(c => c.key === k); if (m) this.drill_regs(__('Applications · {0}', [m.full]), {}, m.from, m.to); }
+		};
+		specs.push(regavg);
+
+		// 4 + 5. most and least applied unit (one unit chosen → its jobs)
+		const job_detail = (p, asc) => {
+			const js = jobs_of(p).slice().sort((a, b) => asc ? a.n - b.n : b.n - a.n)[0];
+			return js ? `${asc ? __('Least applied job') : __('Most applied job')}: <b>${this.esc(js.role || __('(no role)'))}${js.job_code ? ' · ' + this.esc(js.job_code) : ''}</b> · ${this.esc(this.n(js.n))}` : '';
+		};
+		const rank_spec = (id, no, asc) => {
+			const list = units.slice().sort((a, b) => asc ? a.reg - b.reg : b.reg - a.reg);
+			const max = Math.max(1, ...units.map(u => u.reg));
+			const ujobs = one ? jobs_of(d.unit).slice().sort((a, b) => asc ? a.n - b.n : b.n - a.n) : [];
+			const jmax = Math.max(1, ...ujobs.map(j => j.n));
+			const first = asc ? list[0] : list[0];
+			const sp = {
+				id, no, layout: 'third',
+				title: one ? (asc ? __('Least applied jobs') : __('Most applied jobs')) : (asc ? __('Least applied unit') : __('Most applied unit')),
+				sub: one ? __('{0} jobs in {1} · click a job for its applicants', [ujobs.length, this.ulabel(d.unit)])
+					: (first ? __('{0}: {1} with {2}% of applications · click a unit for its jobs', [asc ? __('Lowest') : __('Highest'), first.unit, this.pct(first.reg, total)]) : ''),
+				about: one ? (asc ? __('The jobs in this unit that received the fewest applications in the period.') : __('The jobs in this unit that received the most applications in the period.'))
+					: (asc ? __('Units ranked from the fewest applications in the period, each with its least applied job. Click a unit to see all its jobs and their applications.')
+						: __('Units ranked from the most applications in the period, each with its most applied job. Click a unit to see all its jobs and their applications.')),
+				how: __('A job = role + job code on the registration. Applications = registrations with that role and job code whose application date is in the period.'),
+				type: 'hbars', total,
+				cats: one ? ujobs.slice(0, 10).map((j, i) => ({ key: String(i), label: this.job_label(j) })) : list.map(u => ({ key: u.program, label: u.unit })),
+				series: [{ key: 'n', label: __('Applications'), color: one ? this.ucolor(d.unit) : '#2A78D6' }],
+				values: one ? ujobs.slice(0, 10).map(j => [j.n]) : list.map(u => [u.reg]),
+				point: first && first.reg ? (one ? __('{0} jobs; {1} has {2} applications.', [ujobs.length, ujobs[0] ? this.job_label(ujobs[0]) : '—', this.n(ujobs[0] ? ujobs[0].n : 0)])
+					: __('{0}: {1} applications ({2}%) across {3} jobs.', [first.unit, this.n(first.reg), this.pct(first.reg, total), jobs_of(first.program).length])) : '',
+				table: one ? null : { head: [__('Unit'), __('Applications'), __('Share'), asc ? __('Least applied job') : __('Most applied job')],
+					rows: list.map(u => {
+						const j = jobs_of(u.program).slice().sort((a, b) => asc ? a.n - b.n : b.n - a.n)[0];
+						return [u.unit, this.n(u.reg), `${this.pct(u.reg, total)}%`, j ? `${this.job_label(j)} (${this.n(j.n)})` : '—'];
+					}) },
+				empty: total ? '' : none,
+				rank_click: (k) => one ? this.drill_job(ujobs[+k]) : this.jobs_popup(k, asc),
+				click: (k) => one ? this.drill_job(ujobs[+k]) : this.jobs_popup(k, asc)
+			};
+			sp.screen = () => this.ranked_html(one
+				? ujobs.slice(0, 6).map((j, i) => ({ key: String(i), rank: i + 1, color: this.ucolor(d.unit), title: this.job_label(j), n: j.n,
+					pct: this.pct(j.n, total), bar: j.n / jmax, sub: __('Reached offer: {0}', [this.n(j.offers)]) }))
+				: list.map((u, i) => ({ key: u.program, rank: i + 1, color: this.ucolor(u.program), title: u.unit, n: u.reg,
+					pct: this.pct(u.reg, total), bar: u.reg / max, sub: job_detail(u.program, asc) })))
+				+ (one && ujobs.length > 6 ? `<button class="pins-btn pins-btn-sm pins-more" data-rank-all="1">${this.esc(__('All {0} jobs', [ujobs.length]))}</button>` : '');
+			sp.after = ($card) => $card.find('[data-rank-all]').on('click', () => this.jobs_popup(d.unit, asc));
+			return sp;
+		};
+		specs.push(rank_spec('most', '4', false));
+		specs.push(rank_spec('least', '5', true));
+
+		// 6. age groups: stat boxes + bars by unit
+		const ages = d.ages || [];
+		const no_age = [...new Set(ages.filter(a => a.band === null).map(a => this.ulabel(a.program)))];
+		const aunits = units.filter(u => ages.some(a => a.program === u.program && a.band !== null));
+		const bands = POD_INS_AGE_ORDER.filter(b => ages.some(a => a.band === b && a.n));
+		const aseries = [{ key: 'all', label: __('Applicants'), color: '#2A78D6' }];
+		const asplit = !one && aunits.length > 1;
+		const age_n = (b, p) => ages.filter(a => a.band === b && (!p || p === 'all' || a.program === p)).reduce((s, a) => s + a.n, 0);
+		const known = bands.reduce((s, b) => s + age_n(b), 0);
+		const blank = age_n('');
+		const big = bands.slice().sort((a, b) => age_n(b) - age_n(a))[0];
+		const age = {
+			id: 'age', no: '6', title: __('Age group distribution'), layout: 'third',
+			sub: __('Number and share of applicants in each age group · click a group for its list') + (asplit ? ' · ' + __('unit-wise split in the downloads') : ''),
+			about: __('How old the candidates who applied in the period were: number and share in each age group, by unit.'),
+			how: __('Age at the application date, from the Age field, else the date of birth. Ages outside 18–75 (placeholders) count as not given. Shares are of applicants with a known age.') +
+				(no_age.length ? ' ' + __('Not captured on the form: {0}.', [no_age.join(', ')]) : ''),
+			type: 'vbars', cats: bands.map(b => ({ key: b, label: b })), series: aseries, legend: null,
+			values: bands.map(b => aseries.map(s => age_n(b, s.key))),
+			point: big ? __('Most applicants are {0} years old: {1} ({2}%).', [big, this.n(age_n(big)), this.pct(age_n(big), known)]) +
+				(blank ? ' ' + __('{0} applicants have no valid age / date of birth.', [this.n(blank)]) : '') : '',
+			table: { head: [__('Age group'), __('Applicants'), __('Share')].concat(asplit ? aunits.map(u => u.unit) : []),
+				rows: bands.map(b => [b, this.n(age_n(b)), `${this.pct(age_n(b), known)}%`].concat(asplit ? aunits.map(u => this.n(age_n(b, u.program))) : [])) },
+			empty: known ? '' : __('No applicants with an age in this period.'),
+			click: (b) => this.drill_regs(__('Age group {0}', [b]), { dim: 'age_band', dim_value: b })
+		};
+		age.screen = () => `<div class="pins-stats pins-stats-6">${bands.map(b => `<button type="button" class="pins-stat is-click" data-cat="${this.esc(b)}">
+			<span>${this.esc(b)}</span><b>${this.esc(this.n(age_n(b)))}</b><small>${this.pct(age_n(b), known)}%</small></button>`).join('')}</div>
+			<div class="pins-chart">${this.svg(age, POD_INS_SCREEN, { W: 380, H: 250 })}</div>`;
+		specs.push(age);
+
+		// 7. recruiter performance
+		const recs = d.recruiters || [];
+		const rtop = recs.slice(0, 12);
+		const best = recs.filter(r => r.handled >= 10).sort((a, b) => b.conversion - a.conversion)[0];
+		const rec = {
+			id: 'rec', no: '7', title: __('Recruiter performance'), layout: 'full', size: { W: 1100 },
+			sub: __('Applicants each recruiter moved, offers released, conversion and speed · click a recruiter for their detail'),
+			about: __('For each person who moved candidates in the period: candidates handled, moved to the next stage, rejected, put on hold, offers released, joined, conversion and how quickly they acted.'),
+			how: __('Read from the Application Status changes made in the period (who changed it = who handled the candidate). Handled = different candidates whose status they changed. Moved forward = changed to a status that is not New, not on hold and not a reject. Rejected = reject / regret / no-show / declined. Offers released = moved into an offer status; Joined = moved to Joined. Conversion = offers released ÷ handled. Median response = days since the candidate\'s previous status change (or application date). Administrator / Guest (automatic changes) are left out.'),
+			type: 'hbars', grouped: true, cats: rtop.map(r => ({ key: r.user, label: r.name })),
+			series: [{ key: 'forward', label: __('Moved forward'), color: '#2F7D4F' }, { key: 'rejected', label: __('Rejected'), color: '#B83232' },
+				{ key: 'offers', label: __('Offers released'), color: '#B7651B' }],
+			values: rtop.map(r => [r.forward, r.rejected, r.offers]),
+			point: recs.length ? __('{0} recruiters moved {1} applicants and released {2} offers. {3} handled the most ({4}).', [recs.length,
+				this.n(recs.reduce((s, r) => s + r.handled, 0)), this.n(recs.reduce((s, r) => s + r.offers, 0)), recs[0].name, this.n(recs[0].handled)]) +
+				(best ? ' ' + __('Best conversion (10+ applicants): {0} at {1}%.', [best.name, best.conversion]) : '') : '',
+			table: { head: [__('Recruiter'), __('Units'), __('Handled'), __('Moved forward'), __('Rejected'), __('On hold'), __('Offers released'),
+				__('Joined'), __('Conversion'), __('Median response')],
+				rows: recs.map(r => [r.name, r.units.join(', '), this.n(r.handled), this.n(r.forward), this.n(r.rejected), this.n(r.hold), this.n(r.offers),
+					this.n(r.joined), `${r.conversion}%`, this.days(r.median_days)]) },
+			empty: recs.length ? '' : __('No status changes by recruiters in this period.')
+		};
+		rec.screen = () => `<div class="pins-rec-bar"><label>${__('Sort by')}
+				<select class="pins-rec-sort">${POD_INS_REC_SORT.map(([k, l]) => `<option value="${k}" ${k === this.rec_sort ? 'selected' : ''}>${this.esc(l)}</option>`).join('')}</select></label>
+				<span class="pod-muted">${this.esc(__('{0} recruiters · click a recruiter for their performance', [recs.length]))}</span></div>
+			<div class="pins-tbl-wrap is-tall pins-rec-tbl"></div>`;
+		rec.after = ($card) => {
+			const draw = () => $card.find('.pins-rec-tbl').html(this.rec_table_html(recs));
+			$card.find('.pins-rec-sort').on('change', (e) => { this.rec_sort = $(e.currentTarget).val(); draw(); bindrows(); });
+			const bindrows = () => $card.find('[data-rec]').on('click keydown', (e) => {
+				if (e.type === 'keydown' && e.key !== 'Enter') return;
+				e.preventDefault();
+				this.recruiter_popup(recs.find(r => r.user === $(e.currentTarget).attr('data-rec')));
+			});
+			draw();
+			bindrows();
+		};
+		specs.push(rec);
+		return specs;
+	}
+
+	rec_table_html(recs) {
+		const k = this.rec_sort;
+		const list = recs.slice().sort((a, b) => k === 'median_days'
+			? ((a.median_days === null ? 1e9 : a.median_days) - (b.median_days === null ? 1e9 : b.median_days))
+			: (b[k] || 0) - (a[k] || 0));
+		const max = Math.max(1, ...recs.map(r => r.handled));
+		return `<table class="pins-tbl"><thead><tr>
+			<th>#</th><th>${__('Recruiter')}</th><th>${__('Units')}</th><th class="n">${__('Applicants handled')}</th><th class="n">${__('Moved forward')}</th>
+			<th class="n">${__('Rejected')}</th><th class="n">${__('On hold')}</th><th class="n">${__('Offers released')}</th><th class="n">${__('Joined')}</th>
+			<th class="n">${__('Conversion')}</th><th class="n">${__('Median response')}</th></tr></thead>
+			<tbody>${list.map((r, i) => `<tr>
+				<td class="pod-muted">${i + 1}</td>
+				<td><a href="#" class="pins-link" data-rec="${this.esc(r.user)}" title="${this.esc(r.user)}">${this.esc(r.name)}</a></td>
+				<td>${r.units.map(u => `<span class="pins-pill">${this.esc(u)}</span>`).join(' ')}</td>
+				<td class="n"><span class="pins-hbar"><i style="width:${Math.max(2, (r.handled / max) * 100)}%"></i></span><b>${this.n(r.handled)}</b></td>
+				<td class="n">${this.n(r.forward)}</td><td class="n">${this.n(r.rejected)}</td><td class="n">${this.n(r.hold)}</td>
+				<td class="n pins-good">${this.n(r.offers)}</td><td class="n pins-good">${this.n(r.joined)}</td>
+				<td class="n">${r.conversion}%</td><td class="n">${this.esc(this.days(r.median_days))}</td></tr>`).join('')}</tbody></table>`;
+	}
+
+	tth_cell(list, key) {
+		const vals = list.map(o => o[key]).filter(v => v !== null && v !== undefined);
+		return vals.length ? `${this.days(this.median(vals))} · n ${this.n(vals.length)}` : '—';
+	}
+
+	// Role + job code; a long role is shortened so the job code always shows.
+	job_label(j) {
+		const role = j.role || __('(no role)');
+		return [role.length > 24 && j.job_code ? role.slice(0, 23) + '…' : role, j.job_code ? `#${j.job_code}` : ''].filter(Boolean).join(' ');
+	}
+
+	// Registrations per month of the financial year (April → the period's last day), one series per unit.
+	fy_series() {
+		const f = this.d.fy || { from_date: this.d.to_date, to_date: this.d.to_date, label: '', months: {} };
+		const cats = [];
+		for (let m = moment(f.from_date).startOf('month'); m.isSameOrBefore(moment(f.to_date), 'month'); m.add(1, 'month')) {
+			const from = m.format('YYYY-MM-DD');
+			const end = moment(m).endOf('month').format('YYYY-MM-DD');
+			cats.push({ key: m.format('YYYY-MM'), label: m.format('MMMM'), full: m.format('MMMM YYYY'), from, to: end < f.to_date ? end : f.to_date });
+		}
+		const keys = (this.d.units_available || []).map(u => u.key).filter(k => f.months[k] && (!this.d.unit || k === this.d.unit));
+		const series = keys.length < 2
+			? [{ key: keys[0] || 'all', label: __('Applications'), color: keys[0] ? this.ucolor(keys[0]) : '#2A78D6' }]
+			: keys.map(k => ({ key: k, label: this.ulabel(k), color: this.ucolor(k) }));
+		const values = cats.map(c => series.map(x => (f.months[x.key] || {})[c.key] || 0));
+		const total = values.map(r => r.reduce((a, v) => a + v, 0));
+		return { label: f.label, to: f.to_date, cats, series, values, total, sum: total.reduce((a, v) => a + v, 0) };
+	}
+
+	// ── Part 2: Offer Stage Analytics ──────────────────────────────────────
+	offers_by_group(list) {
+		const o = list || this.d.offers || [];
+		return Object.fromEntries((this.d.offer_status || []).map(g => [g.key, o.filter(x => x.group === g.key).length]));
+	}
+
+	offer_kpis() {
+		const o = this.d.offers || [], g = this.offers_by_group(), tot = o.length;
+		const decided = (g.accepted || 0) + (g.joined || 0) + (g.declined || 0);
+		const units = new Set(o.map(x => x.program)).size;
+		const k = (key, label, color, tip) => ({ id: key, label, value: this.n(g[key] || 0), color, tip,
+			sub: tot ? __('{0}% of offers', [this.pct(g[key] || 0, tot)]) : '',
+			click: g[key] ? () => this.offers_popup(label, x => x.group === key) : null });
+		this.kpis = [
+			{ id: 'all', label: __('Offers released'), value: this.n(tot), color: '#2A78D6', sub: __('{0} units', [units]),
+				tip: __('Applicants whose Application Status first changed to an offer status in the period.'),
+				click: tot ? () => this.offers_popup(__('All offers'), () => true) : null },
+			k('awaiting', __('Offered · awaiting reply'), POD_INS_OFFER_COLORS.awaiting, __('Offer sent, no answer from the candidate yet.')),
+			k('accepted', __('Accepted'), POD_INS_OFFER_COLORS.accepted, __('Accepted, and in addendum / pre-joining / IT email — not joined yet.')),
+			k('declined', __('Declined / not joined'), POD_INS_OFFER_COLORS.declined, __('Declined the offer, or accepted and did not join.')),
+			k('joined', __('Joined'), POD_INS_OFFER_COLORS.joined, __('Joined, or at the ERP ID stage.')),
+			{ id: 'rate', label: __('Acceptance rate'), value: decided ? `${this.pct((g.accepted || 0) + (g.joined || 0), decided)}%` : '—', color: '#6B7A8A',
+				sub: __('accepted or joined, of all decided offers'),
+				tip: __('(Accepted + Joined) ÷ (Accepted + Joined + Declined). Offers still awaiting a reply are left out.') }
+		];
+		return this.kpis;
+	}
+
+	offer_specs() {
+		const d = this.d, o = d.offers || [], one = !!d.unit, tot = o.length;
+		const units = (d.units || []).filter(u => o.some(x => x.program === u.program));
+		const of_unit = (p) => o.filter(x => x.program === p);
+		const empty = tot ? '' : __('No offers were made in this period.');
+		const specs = [];
+		const list_click = (title, keep) => this.offers_popup(title, keep);
+
+		// 1. offers per unit
+		const top = units.map(u => [u, of_unit(u.program).length]).sort((a, b) => b[1] - a[1])[0];
+		specs.push({
+			id: 'o_units', no: '1', title: __('Number of offers'), layout: 'third',
+			sub: __('Offers released by unit · click a unit for its offers'),
+			about: __('How many offers were made in the period, unit by unit.'),
+			how: __('An offer counts on the day the Application Status first changed to an offer status (Offer / Offer Sent / Offered / Offer Released, or straight to accepted). Without a recorded change, the offer date on the Offer Letter / Field Document Collection, else the day the record was last updated (estimate), is used.'),
+			type: 'vbars', cats: units.map(u => ({ key: u.program, label: u.unit })),
+			series: [{ key: 'n', label: __('Offers'), color: '#2563B0' }], values: units.map(u => [of_unit(u.program).length]),
+			point: top ? units.map(u => `${u.unit}: ${this.pct(of_unit(u.program).length, tot)}%`).join(' · ') : '',
+			table: { head: [__('Unit'), __('Offers'), __('Share')], rows: units.map(u => [u.unit, this.n(of_unit(u.program).length), `${this.pct(of_unit(u.program).length, tot)}%`]) },
+			screen_table: false, size: { W: 380, H: 300 },
+			empty, click: (p) => list_click(__('Offers · {0}', [this.ulabel(p)]), x => x.program === p)
+		});
+
+		// 2. offer status: donut + table
+		const g = this.offers_by_group();
+		const groups = (d.offer_status || []).map(x => ({ key: x.key, label: __(x.label), color: POD_INS_OFFER_COLORS[x.key] }));
+		const acc = (g.accepted || 0) + (g.joined || 0);
+		const status = {
+			id: 'o_status', no: '2', title: __('Offer status distribution'), layout: 'third',
+			sub: __('Number and share in each status · click a status for its list'),
+			about: __('Where each offer made in the period stands today: still waiting for an answer (Offered), Accepted, Declined or Joined, overall and per unit.'),
+			how: __('Offered = offer sent, no answer yet. Accepted = accepted and in addendum / pre-joining / IT email, not joined yet. Declined = declined the offer or did not join. Joined = joined or at the ERP ID stage. The four never overlap and add up to all offers.'),
+			type: 'donut', cats: groups, values: groups.map(x => [g[x.key] || 0]), center: __('offers'), noun: __('Offers'),
+			point: tot ? __('{0}% of offers were accepted or joined; {1}% were declined; {2}% are still waiting for an answer.',
+				[this.pct(acc, tot), this.pct(g.declined || 0, tot), this.pct(g.awaiting || 0, tot)]) : '',
+			table: { head: [__('Unit')].concat(groups.map(x => x.label)), dots: units.map(u => this.ucolor(u.program)),
+				rows: units.map(u => [u.unit].concat(groups.map(x => {
+					const n = of_unit(u.program).filter(y => y.group === x.key).length;
+					return { v: this.n(n), s: `${this.pct(n, of_unit(u.program).length)}%` };
+				}))) },
+			empty, click: (k) => list_click(groups.find(x => x.key === k).label, x => x.group === k)
+		};
+		status.screen = () => `<div class="pins-chart pins-donut-w">${this.svg(status, POD_INS_SCREEN, { W: 380, H: 180 })}</div>${this.table_html(status.table)}`;
+		specs.push(status);
+
+		// 3. gender by unit: summary chips + bars
+		const gunits = units.filter(u => of_unit(u.program).some(x => x.gender !== null));
+		const nog = units.filter(u => !gunits.includes(u)).map(u => u.unit);
+		const gs = POD_INS_GENDER.filter(([k]) => k !== 'Not given' && o.some(x => x.gender === k)).map(([k, c]) => ({ key: k, label: __(k), color: c }));
+		const gcount = (p, k) => of_unit(p).filter(x => x.gender === k).length;
+		const gtotal = (k) => o.filter(x => x.gender === k).length;
+		const gknown = o.filter(x => x.gender && x.gender !== 'Not given').length;
+		const gblank = gtotal('Not given');
+		const gender = {
+			id: 'o_gender', no: '3', title: __('Gender distribution'), layout: 'third',
+			sub: __('Of the candidates offered, by unit · click a bar for the list'),
+			about: __('The gender of the candidates who were made an offer in the period, unit by unit.'),
+			how: __('Gender from the registration form; shares are of offers with a gender recorded.') + (nog.length ? ' ' + __('Not captured on the form: {0}.', [nog.join(', ')]) : ''),
+			type: 'vbars', cats: gunits.map(u => ({ key: u.program, label: u.unit })), series: gs, legend: null,
+			values: gunits.map(u => gs.map(s => gcount(u.program, s.key))),
+			point: [gblank ? (gblank === 1 ? __('1 offer has no gender filled in') : __('{0} offers have no gender filled in', [this.n(gblank)])) : '', nog.length ? __('Not captured on the form: {0}', [nog.join(', ')]) : '']
+				.filter(Boolean).join(' · '),
+			table: { head: [__('Unit')].concat(gs.map(s => s.label)).concat([__('Not given')]),
+				rows: gunits.map(u => [u.unit].concat(gs.map(s => ({ v: this.n(gcount(u.program, s.key)), s: `${this.pct(gcount(u.program, s.key), of_unit(u.program).length)}%` })))
+					.concat([this.n(gcount(u.program, 'Not given'))])) },
+			empty: gunits.length && gs.length ? '' : (tot ? __('Gender is not captured for these offers.') : empty),
+			click: (p, k) => list_click(__('{0} · {1}', [this.ulabel(p), k || __('All')]), x => x.program === p && (!k || x.gender === k))
+		};
+		gender.screen = () => `<div class="pins-chips">${gs.map(s => `<span class="pins-chip" style="--c:${s.color}"><b>${this.n(gtotal(s.key))}</b>
+			${this.esc(s.label)} · ${this.pct(gtotal(s.key), gknown)}%</span>`).join('')}</div>
+			<div class="pins-chart">${this.svg(gender, POD_INS_SCREEN, { W: 380, H: 250 })}</div>`;
+		specs.push(gender);
+
+		// 4. median offer cycle: one bar per unit (shortest on top)
+		const cyc_rows = units.map(u => {
+			const l = of_unit(u.program);
+			return { u, to: this.median(l.map(x => x.to_offer)), n: l.length, ans: this.median(l.map(x => x.cycle)), na: this.cnt(l.map(x => x.cycle)) };
+		}).filter(r => r.to !== null).sort((a, b) => a.to - b.to);
+		const cs = [{ key: 'to_offer', label: __('Application → offer'), color: '#2A78D6' }, { key: 'cycle', label: __('Offer → candidate\'s answer'), color: '#9EC5F4' }];
+		const ans_all = this.median(o.map(x => x.cycle));
+		const cycle = {
+			id: 'o_cycle', no: '4', title: __('Median offer cycle'), layout: 'half',
+			sub: __('Median days from application to offer, by unit · click a unit for its offers'),
+			about: __('How long the offer cycle takes in each unit: median days from the application to the offer, and from the offer to the candidate\'s answer (accept or decline).'),
+			how: __('Median days (half took less, half took more). Application → offer: application date to the day the Application Status first became an offer status (without a recorded change, the offer date on the Offer Letter / Field Document Collection, else the day the record was last updated). Offer → answer: to the day it changed to accepted / declined / joined, or the offer letter\'s acceptance / rejection date. Offers still waiting are not counted there.'),
+			type: 'vbars', cats: cyc_rows.map(r => ({ key: r.u.program, label: r.u.unit })), series: cs, legend: null, suffix: __('d'),
+			values: cyc_rows.map(r => [r.to, r.ans]),
+			point: cyc_rows.length ? __('Shortest cycle: {0} at {1} from application to offer.', [cyc_rows[0].u.unit, this.days(cyc_rows[0].to)]) +
+				(ans_all !== null ? ' ' + __('Candidates answer an offer in a median of {0}.', [this.days(ans_all)]) : '') : '',
+			table: { head: [__('Unit'), __('Application → offer (median)'), __('Offers'), __('Offer → answer (median)'), __('Answered')],
+				rows: cyc_rows.map(r => [r.u.unit, this.days(r.to), this.n(r.n), this.days(r.ans), this.n(r.na)]) },
+			empty: cyc_rows.length ? '' : empty,
+			click: (p) => list_click(__('Offers · {0}', [this.ulabel(p)]), x => x.program === p)
+		};
+		cycle.screen = () => {
+			const max = Math.max(1, ...cyc_rows.map(r => r.to));
+			return `<div class="pins-cyc">${cyc_rows.map(r => `
+				<div class="pins-cyc-r" data-cat="${this.esc(r.u.program)}" role="button" tabindex="0">
+					<span class="pins-cyc-u">${this.dot(this.ucolor(r.u.program))}${this.esc(r.u.unit)}</span>
+					<span class="pins-cyc-track">${(() => {
+						const w = Math.max(3, (r.to / max) * 100), lab = `<b>${this.esc(this.days(r.to))}</b>`;
+						return `<span class="pins-cyc-fill" style="width:${w}%;--c:${this.ucolor(r.u.program)}">${w >= 28 ? lab : ''}</span>${w < 28 ? `<span class="pins-cyc-out">${lab}</span>` : ''}`;
+					})()}</span>
+					<span class="pins-cyc-n">${this.esc(__('{0} offers', [this.n(r.n)]))}<small>${r.ans !== null ? this.esc(__('answer in {0}', [this.days(r.ans)])) : ''}</small></span>
+				</div>`).join('')}
+				<div class="pins-cyc-axis"><span></span><span class="pins-cyc-ticks"><i>0</i><i>${this.esc(this.days(max / 2))}</i><i>${this.esc(this.days(max))}</i></span><span></span></div>
+			</div>`;
+		};
+		specs.push(cycle);
+
+		// 5 + 6. source of information and posting location (top values, split by unit)
+		const ranked = (field, limit) => {
+			const cnt = {};
+			o.forEach(x => { cnt[x[field]] = (cnt[x[field]] || 0) + 1; });
+			const all = Object.entries(cnt).sort((a, b) => b[1] - a[1]).filter(([k]) => k !== 'Not given');
+			const head = all.slice(0, limit).map(([k]) => k).concat(cnt['Not given'] ? ['Not given'] : []);
+			const rest = all.slice(limit).map(([k]) => k);
+			return { head, rest, cats: head.map(k => ({ key: k, label: k })).concat(rest.length ? [{ key: '__other', label: __('Other ({0})', [rest.length]) }] : []), cnt };
+		};
+		const useries = one || units.length < 2 ? [{ key: 'all', label: __('Offers'), color: '#2A78D6' }]
+			: units.map(u => ({ key: u.program, label: u.unit, color: this.ucolor(u.program) }));
+		const split = (field, r) => r.cats.map(c => useries.map(s => o.filter(x =>
+			(c.key === '__other' ? r.rest.includes(x[field]) : x[field] === c.key) && (s.key === 'all' || x.program === s.key)).length));
+		const src = ranked('source', 10);
+		const top_src = src.head.find(k => k !== 'Not given');
+		specs.push({
+			id: 'o_source', no: '5', title: __('Source of information'), layout: 'half',
+			sub: __('How offered candidates heard about the opening · bar split by unit'),
+			about: __('How the candidates who were made an offer heard about the opening, split by unit.'),
+			how: __('The "how did you hear about us" answer on the registration form (Opportunity / Source field), for the offers made in the period. The 10 most common are shown; the rest are grouped as Other.'),
+			type: 'hbars', cats: src.cats, series: useries, stacked: true, values: split('source', src), total: tot,
+			legend: useries.length > 1 ? useries : null,
+			point: top_src ? __('{0} brought the most offers: {1} ({2}%).', [top_src, this.n(src.cnt[top_src]), this.pct(src.cnt[top_src], tot)]) : '',
+			empty, click: (k) => list_click(__('Source · {0}', [k === '__other' ? __('Other') : k]),
+				x => k === '__other' ? src.rest.includes(x.source) : x.source === k)
+		});
+
+		const loc = ranked('location', 15);
+		const from_letter = o.filter(x => x.loc_from === 'letter').length;
+		const from_reg = o.filter(x => x.loc_from === 'registration').length;
+		const top_loc = loc.head.find(k => k !== 'Not given');
+		const reg_only = new Set(loc.head.filter(k => o.filter(x => x.location === k).every(x => x.loc_from === 'registration')));
+		const states = Object.entries(o.reduce((a, x) => { a[x.state] = (a[x.state] || 0) + 1; return a; }, {}))
+			.filter(([k]) => k && k !== 'Not given').map(([state, n]) => ({ state, n }));
+		const lvals = split('location', loc);
+		const location = {
+			id: 'o_location', no: '6', title: __('Posting location'), layout: 'full', size: { W: 1100 },
+			sub: __('From the offer letters · offers per state, and per location split by unit · click a location for its list'),
+			about: __('Where the candidates who were made an offer will be posted: offers per state on the map, and per location split by unit.'),
+			how: __('The location on the candidate\'s Offer Letter (partner location, job location or work location). When there is no Offer Letter yet, the location on the registration is used (marked R). The state is read from the location text. The 15 most common locations are shown; the rest are grouped as Other.'),
+			type: 'hbars', cats: loc.cats, series: useries, stacked: true, values: lvals, total: tot, legend: useries.length > 1 ? useries : null,
+			point: (top_loc ? __('Most offers are for {0}: {1} ({2}%).', [top_loc, this.n(loc.cnt[top_loc]), this.pct(loc.cnt[top_loc], tot)]) + ' ' : '') +
+				(tot ? __('{0} of {1} offers have an offer letter with a location; {2} use the registration location (R); {3} have none.',
+					[this.n(from_letter), this.n(tot), this.n(from_reg), this.n(tot - from_letter - from_reg)]) : ''),
+			table: { head: [__('State'), __('Offers'), __('Share')], rows: states.sort((a, b) => b.n - a.n).map(x => [x.state, this.n(x.n), `${this.pct(x.n, tot)}%`]) },
+			empty, click: (k) => list_click(__('Posting location · {0}', [k === '__other' ? __('Other') : k]),
+				x => k === '__other' ? loc.rest.includes(x.location) : x.location === k)
+		};
+		location.screen = () => {
+			const max = Math.max(1, ...lvals.map(r => r.reduce((a, b) => a + b, 0)));
+			return `<div class="pins-loc">
+				<div class="pins-loc-map"><div class="pod-india"><div class="pod-empty">${__('Loading map…')}</div></div></div>
+				<div class="pins-loc-list"><div class="pins-loc-h">${__('Offers by posting location')}</div>
+					${loc.cats.map((c, i) => {
+						const t = lvals[i].reduce((a, b) => a + b, 0);
+						return `<div class="pins-loc-r" data-cat="${this.esc(c.key)}" role="button" tabindex="0"
+							data-tip-html="${this.esc(this.tip(c.label, useries.map((s, j) => [s.color, s.label, this.n(lvals[i][j])])))}">
+							<span class="pins-loc-badge">${reg_only.has(c.key) ? '<i title="' + this.esc(__('From the registration (no offer letter yet)')) + '">R</i>' : ''}</span>
+							<span class="pins-loc-n" title="${this.esc(c.label)}">${this.esc(c.label)}</span>
+							<span class="pins-loc-bar">${useries.map((s, j) => lvals[i][j] ? `<i style="width:${(lvals[i][j] / max) * 100}%;background:${s.color}"></i>` : '').join('')}</span>
+							<span class="pins-loc-v"><b>${this.n(t)}</b><small>${this.pct(t, tot)}%</small></span></div>`;
+					}).join('')}
+				</div></div>`;
+		};
+		location.after = ($card, tipon, $tip) => this.host.india_map($card.find('.pod-india'), states, tipon, $tip, __('offers'));
+		specs.push(location);
+		return specs;
+	}
+
+	// ── charts (SVG; the same code draws the screen and the PDF pictures) ──
+	svg(sp, C, size) {
+		if (sp.type === 'vbars') return this.svg_vbars(sp, C, size);
+		if (sp.type === 'hbars') return this.svg_hbars(sp, C, size);
+		if (sp.type === 'donut') return this.svg_donut(sp, C, size);
+		return '';
+	}
+
+	svg_open(W, H, C) {
+		return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="pins-svg" role="img"
+			font-family="${C.font}" style="font-family:${C.font}">`;
+	}
+
+	nice(v) {
+		const m = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1))));
+		const f = v / m;
+		return ([1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(x => f <= x) || 10) * m;
+	}
+
+	wrap(label, max = 14, lines = 2) {
+		const out = [''];
+		String(label).split(' ').forEach(w => {
+			const last = out[out.length - 1];
+			if (last && (last + ' ' + w).length > max) out.push(w); else out[out.length - 1] = (last + ' ' + w).trim();
+		});
+		if (out.length > lines) { out.length = lines; out[lines - 1] = out[lines - 1].slice(0, max - 1) + '…'; }
+		return out;
+	}
+
+	tip(cat, rows) {
+		return `<b>${this.esc(cat)}</b>` + rows.map(([c, l, v]) =>
+			`<br>${c ? `<span class="pod-legend-dot" style="background:${c}"></span>` : ''}${this.esc(l)}: <b>${this.esc(v)}</b>`).join('');
+	}
+
+	// Columns: grouped (one bar per series) or stacked; optional dashed reference line.
+	svg_vbars(sp, C, size = {}) {
+		const W = size.W || 560, H = size.H || 270, L = 44, R = 10, T = 24, B = 44, ph = H - T - B;
+		const sfx = sp.suffix ? ` ${sp.suffix}` : '';
+		const n = sp.cats.length, ns = sp.series.length, stack = !!sp.stacked;
+		const tot = sp.values.map(r => r.reduce((a, b) => a + (b || 0), 0));
+		const vals = stack ? tot : sp.values.flat().filter(v => v !== null && v !== undefined);
+		const top = this.nice(Math.max(1, ...vals, sp.ref ? sp.ref.value : 0));
+		const band = (W - L - R) / Math.max(1, n);
+		const inner = stack ? Math.min(band * 0.72, 54) : Math.min(band * 0.8, ns * 34);
+		const bw = stack ? inner : Math.max(3, inner / ns - 3);
+		const y = (v) => T + ph * (1 - v / top);
+		const lw = Math.max(36, ...sp.cats.map(c => Math.min(14, String(c.label).length) * 6.2 + 10));
+		const every = n <= 8 ? 1 : Math.max(1, Math.ceil(n / Math.max(1, Math.floor((W - L - R) / lw))));
+		const show_v = stack ? n <= 24 : n * ns <= 30;
+		const fmt = (v) => this.n(this.r1(v));
+		let s = this.svg_open(W, H, C);
+		[0, top / 2, top].forEach(t => {
+			s += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="${C.grid}" stroke-width="1"/>
+				<text x="${L - 6}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="${C.muted}">${this.esc(this.n(top < 10 ? this.r1(t) : Math.round(t)))}</text>`;
+		});
+		sp.cats.forEach((c, i) => {
+			const x0 = L + i * band + (band - inner) / 2;
+			const rows = sp.series.map((se, j) => [se.color || c.color, se.label,
+				sp.values[i][j] === null || sp.values[i][j] === undefined ? '—' : fmt(sp.values[i][j]) + sfx]);
+			const tip = this.tip(c.label, stack && ns > 1 ? rows.concat([['', __('Total'), this.n(tot[i])]]) : rows);
+			s += `<g data-cat="${this.esc(c.key)}" data-tip-html="${this.esc(tip)}" style="cursor:${sp.click ? 'pointer' : 'default'}">
+				<rect x="${L + i * band}" y="${T}" width="${band}" height="${ph + 30}" fill="transparent"/>`;
+			if (stack) {
+				let acc = 0;
+				sp.series.forEach((se, j) => {
+					const v = sp.values[i][j] || 0;
+					if (!v) return;
+					s += `<rect x="${x0}" y="${y(acc + v)}" width="${bw}" height="${Math.max(0.5, y(acc) - y(acc + v))}" fill="${se.color || c.color || '#2A78D6'}"/>`;
+					acc += v;
+				});
+				if (show_v && tot[i]) s += `<text x="${x0 + bw / 2}" y="${y(tot[i]) - 5}" text-anchor="middle" font-size="11" font-weight="600" fill="${C.text}">${this.esc(this.n(tot[i]))}</text>`;
+			} else {
+				sp.series.forEach((se, j) => {
+					const v = sp.values[i][j], bx = x0 + j * (bw + 3);
+					if (v === null || v === undefined) {
+						s += `<text x="${bx + bw / 2}" y="${T + ph - 4}" text-anchor="middle" font-size="10" fill="${C.muted}">—</text>`;
+						return;
+					}
+					const yy = y(v), h = T + ph - yy;
+					if (h > 0) s += `<rect x="${bx}" y="${yy}" width="${bw}" height="${h}" rx="2" fill="${se.color || c.color || '#2A78D6'}"/>`;
+					if (show_v) s += `<text x="${bx + bw / 2}" y="${yy - 5}" text-anchor="middle" font-size="11" font-weight="600" fill="${C.text}">${this.esc(fmt(v))}</text>`;
+				});
+			}
+			if (i % every === 0) {
+				this.wrap(c.label, Math.max(8, Math.floor((band * every) / 6.5))).forEach((l, k) => {
+					s += `<text x="${L + i * band + band / 2}" y="${T + ph + 16 + k * 13}" text-anchor="middle" font-size="11" fill="${C.muted}">${this.esc(l)}</text>`;
+				});
+			}
+			s += '</g>';
+		});
+		if (sp.ref) {
+			const yy = y(sp.ref.value);
+			s += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${C.text}" stroke-width="1.2" stroke-dasharray="5 4" pointer-events="none"/>
+				<text x="${L + 8}" y="${yy - 6}" font-size="11.5" font-weight="600" fill="${C.text}" pointer-events="none">${this.esc(sp.ref.label)}</text>`;
+		}
+		return s + '</svg>';
+	}
+
+	svg_hbars(sp, C, size = {}) {
+		const W = size.W || 560;
+		const rowH = sp.series.length > 1 && sp.grouped ? 34 : Math.max(26, Math.min(40, Math.floor(200 / Math.max(1, sp.cats.length))));
+		const LW = Math.min(W > 800 ? 260 : 210, Math.max(110, ...sp.cats.map(c => String(c.label).length * 6.4 + 16)));
+		const fit = Math.max(8, Math.floor((LW - 10) / 6.3));
+		const T = 6, H = Math.max(60, T + sp.cats.length * rowH + 8), VW = 96;
+		const area = W - LW - VW - 10;
+		const sums = sp.values.map(r => sp.grouped ? Math.max(0, ...r) : r.reduce((a, b) => a + (b || 0), 0));
+		const max = Math.max(1, ...sums);
+		let s = this.svg_open(W, H, C);
+		sp.cats.forEach((c, i) => {
+			const y0 = T + i * rowH, row = sp.values[i], tot = sums[i];
+			const label = String(c.label).length > fit ? String(c.label).slice(0, fit - 1) + '…' : c.label;
+			const tip = this.tip(c.label, sp.series.map((se, j) => [se.color, se.label, this.n(row[j] || 0)]).concat(
+				sp.total && !sp.grouped ? [['', __('Share'), `${this.pct(tot, sp.total)}%`]] : []));
+			s += `<g data-cat="${this.esc(c.key)}" data-tip-html="${this.esc(tip)}" style="cursor:${sp.click ? 'pointer' : 'default'}">
+				<rect x="0" y="${y0}" width="${W}" height="${rowH}" fill="transparent"/>
+				<text x="${LW - 8}" y="${y0 + rowH / 2 + 4}" text-anchor="end" font-size="12" fill="${C.text}">${this.esc(label)}</text>`;
+			if (sp.grouped) {
+				const bh = Math.max(4, (rowH - 8) / sp.series.length - 1);
+				sp.series.forEach((se, j) => {
+					const v = row[j] || 0, w = (v / max) * area, yy = y0 + 4 + j * (bh + 1);
+					if (!v) return;
+					s += `<rect x="${LW}" y="${yy}" width="${Math.max(1.5, w)}" height="${bh}" rx="1.5" fill="${se.color}"/>
+						<text x="${LW + Math.max(1.5, w) + 4}" y="${yy + bh - 1}" font-size="9.5" fill="${C.muted}">${this.esc(this.n(v))}</text>`;
+				});
+			} else {
+				let x = LW;
+				const bh = Math.min(18, rowH - 10);
+				const yb = y0 + (rowH - bh) / 2;
+				sp.series.forEach((se, j) => {
+					const v = row[j] || 0, w = (v / max) * area;
+					if (w > 0) s += `<rect x="${x}" y="${yb}" width="${Math.max(1.5, w)}" height="${bh}" fill="${se.color}"/>`;
+					x += w;
+				});
+				s += `<text x="${W - VW + 8}" y="${y0 + rowH / 2 + 4}" font-size="12" font-weight="700" fill="${C.text}">${this.esc(this.n(tot))}</text>`;
+				if (sp.total) s += `<text x="${W - 4}" y="${y0 + rowH / 2 + 4}" text-anchor="end" font-size="11" fill="${C.muted}">${this.pct(tot, sp.total)}%</text>`;
+			}
+			s += '</g>';
+		});
+		return s + '</svg>';
+	}
+
+	svg_donut(sp, C, size = {}) {
+		const W = size.W || 560, H = size.H || 220, R = Math.min(90, H / 2 - 10), r = R * 0.62, cx = R + 14, cy = H / 2;
+		const vals = sp.values.map(v => v[0] || 0);
+		const total = vals.reduce((a, b) => a + b, 0) || 1;
+		let a0 = -Math.PI / 2;
+		const pt = (rad, ang) => `${cx + rad * Math.cos(ang)},${cy + rad * Math.sin(ang)}`;
+		let s = this.svg_open(W, H, C);
+		const nz = vals.filter(v => v).length;
+		sp.cats.forEach((c, i) => {
+			const v = vals[i];
+			if (!v) return;
+			const a1 = a0 + (v / total) * Math.PI * 2;
+			const large = a1 - a0 > Math.PI ? 1 : 0;
+			const d = nz === 1
+				? `M${cx},${cy - R} A${R},${R} 0 1 1 ${cx - 0.01},${cy - R} L${cx - 0.01},${cy - r} A${r},${r} 0 1 0 ${cx},${cy - r} Z`
+				: `M${pt(R, a0)} A${R},${R} 0 ${large} 1 ${pt(R, a1)} L${pt(r, a1)} A${r},${r} 0 ${large} 0 ${pt(r, a0)} Z`;
+			const tip = this.tip(c.label, [[c.color, sp.noun || __('Count'), `${this.n(v)} (${this.pct(v, total)}%)`]]);
+			s += `<path d="${d}" fill="${c.color}" stroke="${C.bg}" stroke-width="2" data-cat="${this.esc(c.key)}" data-tip-html="${this.esc(tip)}" style="cursor:pointer"/>`;
+			a0 = a1;
+		});
+		s += `<text x="${cx}" y="${cy + 3}" text-anchor="middle" font-size="22" font-weight="700" fill="${C.text}" pointer-events="none">${this.esc(this.n(vals.reduce((a, b) => a + b, 0)))}</text>
+			<text x="${cx}" y="${cy + 21}" text-anchor="middle" font-size="12" fill="${C.muted}" pointer-events="none">${this.esc(sp.center || '')}</text>`;
+		const lx = cx + R + 34, gap = Math.min(30, (H - 20) / Math.max(1, sp.cats.length));
+		sp.cats.forEach((c, i) => {
+			const yy = cy - (sp.cats.length * gap) / 2 + i * gap + gap / 2 + 4;
+			const tip = this.tip(c.label, [[c.color, sp.noun || __('Count'), `${this.n(vals[i])} (${this.pct(vals[i], total)}%)`]]);
+			s += `<g data-cat="${this.esc(c.key)}" data-tip-html="${this.esc(tip)}" style="cursor:pointer">
+				<rect x="${lx - 4}" y="${yy - 15}" width="${W - lx}" height="${gap}" fill="transparent"/>
+				<rect x="${lx}" y="${yy - 10}" width="11" height="11" rx="2" fill="${c.color}"/>
+				<text x="${lx + 19}" y="${yy}" font-size="13" fill="${C.text}">${this.esc(String(c.label).length > 26 ? String(c.label).slice(0, 25) + '…' : c.label)}</text>
+				<text x="${W - 58}" y="${yy}" text-anchor="end" font-size="13" font-weight="700" fill="${C.text}">${this.esc(this.n(vals[i]))}</text>
+				<text x="${W - 4}" y="${yy}" text-anchor="end" font-size="12" fill="${C.muted}">${this.pct(vals[i], total)}%</text></g>`;
+		});
+		return s + '</svg>';
+	}
+
+	// ── drilldowns ─────────────────────────────────────────────────────────
+	// Applicant lists use the dashboard's own paged list, with this tab's
+	// dates and unit instead of the page filters (which are put back at once).
+	drill_regs(title, extra, from, to) {
+		const h = this.host, saved = h.filters;
+		const blank = Object.fromEntries(POD_LIST_FILTERS.map(k => [k, []]));
+		const f = from || this.d.from_date, t = to || this.d.to_date;
+		h.filters = Object.assign({}, saved || {}, blank, { from_date: f, to_date: t, programs: this.d.unit ? [this.d.unit] : [] });
+		try {
+			h.drill('registrations', `${title} · ${f === t ? this.host.fmt_date(f) : `${this.host.fmt_date(f)} – ${this.host.fmt_date(t)}`}`, Object.assign({}, extra));
+		} finally {
+			h.filters = saved;
+		}
+	}
+
+	drill_job(j) {
+		if (!j) return;
+		if (!j.role && !j.job_code) {
+			frappe.show_alert({ message: __('These registrations have no role or job code, so they cannot be listed by job.'), indicator: 'orange' });
+			return;
+		}
+		const ex = { programs: [j.program] };
+		if (j.role) ex.roles = [j.role];
+		if (j.job_code) ex.job_codes = [j.job_code];
+		this.drill_regs(`${this.ulabel(j.program)} · ${this.job_label(j)}`, ex);
+	}
+
+	dialog(title) {
+		const d = new frappe.ui.Dialog({ title: this.esc(title), size: 'extra-large' });
+		d.$wrapper.find('.modal-dialog').addClass('modal-dialog-centered pod-modal-wide');
+		return d;
+	}
+
+	unit_popup(p) {
+		const u = (this.d.units || []).find(x => x.program === p);
+		if (!u) return;
+		const jobs = (this.d.jobs || []).filter(j => j.program === p);
+		const d = this.dialog(__('{0} · {1}', [u.unit, this.scope_text().dates]));
+		d.$body.html(`<style>${POD_CSS}${POD_INS_CSS}</style><div class="pod-root"><div class="pins">
+			<p class="pins-lead">${this.esc(__('{0} applications in the period — where they are now, and the jobs they applied for.', [this.n(u.reg)]))}</p>
+			<div class="pins-stats">${POD_INS_TALLY.map(([k, l, c]) => `<div class="pins-stat" style="--c:${c}">
+				<span>${this.esc(l)}</span><b>${this.n(u[k])}</b><small>${this.pct(u[k], u.reg)}%</small></div>`).join('')}</div>
+			<div class="pins-pop-bar"><b>${__('Jobs')}</b><span class="pod-muted">${this.esc(__('{0} jobs · click a job to see its applicants', [jobs.length]))}</span>
+				<button class="pins-btn pins-btn-sm pins-open">${__('Open applicant list')}</button></div>
+			${this.table_html({ head: [__('Role'), __('Job code'), __('Applications'), __('Share'), __('Reached offer')], tall: true, click: true,
+				rows: jobs.map(j => [j.role || __('(no role)'), j.job_code || '—', this.n(j.n), `${this.pct(j.n, u.reg)}%`, this.n(j.offers)]) })}
+		</div></div>`);
+		d.$body.find('.pins-open').on('click', () => { d.hide(); this.drill_regs(u.unit, { programs: [p] }); });
+		d.$body.find('tr[data-row]').on('click', (e) => { d.hide(); this.drill_job(jobs[+$(e.currentTarget).attr('data-row')]); });
+		d.show();
+	}
+
+	jobs_popup(p, asc) {
+		const u = (this.d.units || []).find(x => x.program === p);
+		const jobs = (this.d.jobs || []).filter(j => j.program === p).sort((a, b) => asc ? a.n - b.n : b.n - a.n);
+		const d = this.dialog(__('Jobs · {0}', [u ? u.unit : p]));
+		d.$body.html(`<style>${POD_CSS}${POD_INS_CSS}</style><div class="pod-root"><div class="pins">
+			<div class="pins-pop-bar"><input type="search" class="form-control input-xs pins-q" placeholder="${__('Search role or job code…')}">
+				<span class="pod-muted">${this.esc(__('{0} jobs · {1} applications · click a job to see its applicants', [jobs.length, this.n(u ? u.reg : 0)]))}</span>
+				<button class="pins-btn pins-btn-sm pins-open">${__('Open applicant list')}</button></div>
+			<div class="pins-pop-tbl"></div></div></div>`);
+		const draw = () => {
+			const q = String(d.$body.find('.pins-q').val() || '').toLowerCase();
+			const list = jobs.filter(j => !q || `${j.role} ${j.job_code}`.toLowerCase().includes(q));
+			d.$body.find('.pins-pop-tbl').html(this.table_html({ head: [__('Role'), __('Job code'), __('Applications'), __('Share'), __('Reached offer')],
+				tall: true, click: true, rows: list.map(j => [j.role || __('(no role)'), j.job_code || '—', this.n(j.n), `${this.pct(j.n, u ? u.reg : 0)}%`, this.n(j.offers)]) }));
+			d.$body.find('tr[data-row]').on('click', (e) => { d.hide(); this.drill_job(list[+$(e.currentTarget).attr('data-row')]); });
+		};
+		d.$body.find('.pins-q').on('input', frappe.utils.debounce(draw, 200));
+		d.$body.find('.pins-open').on('click', () => { d.hide(); this.drill_regs(u ? u.unit : p, { programs: [p] }); });
+		draw();
+		d.show();
+	}
+
+	offers_popup(title, keep) {
+		const rows = (this.d.offers || []).filter(keep).sort((a, b) => (b.offered_on || '').localeCompare(a.offered_on || ''));
+		const lab = Object.fromEntries((this.d.offer_status || []).map(x => [x.key, __(x.label)]));
+		const d = this.dialog(`${title} · ${this.scope_text().dates}`);
+		d.$body.html(`<style>${POD_CSS}${POD_INS_CSS}</style><div class="pod-root"><div class="pins">
+			<div class="pins-pop-bar"><input type="search" class="form-control input-xs pins-q" placeholder="${__('Search name, ID, role, location…')}">
+				<span class="pod-muted pins-cnt"></span></div><div class="pins-pop-tbl"></div></div></div>`);
+		const draw = () => {
+			const q = String(d.$body.find('.pins-q').val() || '').toLowerCase();
+			const list = rows.filter(r => !q || `${r.id} ${r.name} ${r.role} ${r.location} ${r.source} ${r.status}`.toLowerCase().includes(q));
+			d.$body.find('.pins-cnt').text(__('{0} offers · click an ID for the applicant · * = offer day estimated', [this.n(list.length)]));
+			d.$body.find('.pins-pop-tbl').html(`<div class="pins-tbl-wrap is-tall"><table class="pins-tbl"><thead><tr>
+				${[__('Applicant ID'), __('Name'), __('Unit'), __('Role'), __('Offer status'), __('Status now'), __('Offer day'), __('Gender'),
+					__('Source'), __('Posting location'), __('Days to offer'), __('Offer cycle')].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+				<tbody>${list.map((r, i) => `<tr>
+					<td><a href="#" class="pins-link pins-cand" data-i="${i}">${this.esc(r.id)}</a></td><td>${this.esc(r.name)}</td><td>${this.esc(this.ulabel(r.program))}</td>
+					<td>${this.esc(r.role)}</td><td>${this.esc(lab[r.group] || '')}</td><td>${this.esc(r.status)}</td>
+					<td>${this.esc(this.host.fmt_date(r.offered_on))}${r.est ? ' *' : ''}</td>
+					<td>${this.esc(r.gender === null ? __('Not captured') : r.gender)}</td><td>${this.esc(r.source)}</td><td>${this.esc(r.location)}</td>
+					<td class="n">${this.esc(this.days(r.to_offer))}</td><td class="n">${this.esc(this.days(r.cycle))}</td></tr>`).join('')}</tbody></table></div>`);
+			d.$body.find('.pins-cand').on('click', (e) => {
+				e.preventDefault();
+				const r = list[+$(e.currentTarget).attr('data-i')];
+				this.host.open_candidate(r.program, r.id);
+			});
+		};
+		d.$body.find('.pins-q').on('input', frappe.utils.debounce(draw, 200));
+		draw();
+		d.show();
+	}
+
+	recruiter_popup(r) {
+		if (!r) return;
+		const d = this.dialog(__('{0} · {1}', [r.name, this.scope_text().dates]));
+		const k = (l, v, s, c) => `<div class="pins-stat" style="--c:${c}"><span>${this.esc(l)}</span><b>${this.esc(v)}</b><small>${this.esc(s || '')}</small></div>`;
+		d.$body.html(`<style>${POD_CSS}${POD_INS_CSS}</style><div class="pod-root"><div class="pins">
+			<p class="pins-lead">${this.esc(__('{0} · units: {1}', [r.user, r.units.join(', ')]))}</p>
+			<div class="pins-stats">
+				${k(__('Applicants handled'), this.n(r.handled), __('{0} status changes', [this.n(r.changes)]), '#2A78D6')}
+				${k(__('Moved forward'), this.n(r.forward), `${r.forward_rate}%`, '#2F7D4F')}
+				${k(__('Rejected'), this.n(r.rejected), `${this.pct(r.rejected, r.handled)}%`, '#B83232')}
+				${k(__('On hold'), this.n(r.hold), `${this.pct(r.hold, r.handled)}%`, '#B7791F')}
+				${k(__('Offers released'), this.n(r.offers), __('{0}% conversion', [r.conversion]), '#B7651B')}
+				${k(__('Joined'), this.n(r.joined), '', '#2F7D4F')}
+				${k(__('Median response'), this.days(r.median_days), __('average {0}', [this.days(r.avg_days)]), '#6B7A8A')}
+			</div>
+			<div class="pins-pop-bar"><b>${__('Statuses they moved applicants to')}</b></div>
+			${this.table_html({ head: [__('Status'), __('Changes')], rows: r.to.map(([s, n]) => [s, this.n(n)]) })}
+		</div></div>`);
+		d.show();
+	}
+
+	// ── downloads ──────────────────────────────────────────────────────────
+	download(kind) {
+		if (!this.d) return;
+		if (kind === 'xlsx') {
+			const q = new URLSearchParams({ from_date: this.d.from_date, to_date: this.d.to_date, unit: this.state.unit || '' });
+			window.open(`/api/method/${POD_INS_API}download_insights_xlsx?${q.toString()}`, '_blank', 'noopener');
+			return;
+		}
+		const $b = this.$el.find(`[data-dl="${kind}"]`).prop('disabled', true).addClass('is-busy');
+		const run = kind === 'pdf' ? () => this.export_pdf() : () => this.export_ppt();
+		this.lib(kind).then(run).catch((e) => {
+			console.error(e);
+			frappe.msgprint(__('Could not create the file: {0}', [this.esc(e && e.message || e)]));
+		}).finally(() => $b.prop('disabled', false).removeClass('is-busy'));
+	}
+
+	lib(kind) {
+		const L = POD_INS_LIBS[kind];
+		if (L.ready()) return Promise.resolve();
+		return new Promise((ok, bad) => {
+			const el = document.createElement('script');
+			el.src = L.src;
+			el.onload = () => (L.ready() ? ok() : bad(new Error(__('library did not load'))));
+			el.onerror = () => bad(new Error(__('could not load {0}', [L.src])));
+			document.head.appendChild(el);
+		});
+	}
+
+	// Both parts, whatever is on screen: the KPI row and every chart spec.
+	report() {
+		const part = this.state.part;
+		const out = [{ title: __('Analytics & Hiring Funnel'), kpis: this.funnel_kpis(), specs: this.funnel_specs() },
+			{ title: __('Offer Stage Analytics'), kpis: this.offer_kpis(), specs: this.offer_specs() }];
+		if (part === 'funnel') this.funnel_kpis(); else this.offer_kpis();
+		return out;
+	}
+
+	file_name(ext) {
+		const sc = this.scope_text();
+		return `Recruitment Analytics - ${sc.unit} - ${this.d.from_date} to ${this.d.to_date}.${ext}`;
+	}
+
+	svg_png(svg, W, H, scale = 2) {
+		return new Promise((ok) => {
+			const img = new Image();
+			img.onload = () => {
+				const c = document.createElement('canvas');
+				c.width = W * scale;
+				c.height = H * scale;
+				const g = c.getContext('2d');
+				g.fillStyle = '#FFFFFF';
+				g.fillRect(0, 0, c.width, c.height);
+				g.drawImage(img, 0, 0, c.width, c.height);
+				ok(c.toDataURL('image/png'));
+			};
+			img.onerror = () => ok(null);
+			img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+		});
+	}
+
+	// Size each chart is drawn at for the files.
+	print_size(sp) {
+		if (sp.type === 'hbars') return { W: sp.layout === 'full' ? 1100 : 620 };
+		if (sp.type === 'donut') return { W: 560, H: 220 };
+		return sp.layout === 'full' ? { W: 1100, H: 300 } : { W: 620, H: 290 };
+	}
+
+	svg_dims(svg) {
+		const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+		return m ? [+m[1], +m[2]] : [600, 300];
+	}
+
+	// "Click …" sentences only make sense on screen.
+	about_file(sp) { return String(sp.about).replace(/\s*Click [^.]*\.\s*/g, ' ').trim(); }
+
+	// Plain text for the PDF's built-in fonts (no arrows / ≥ in WinAnsi).
+	pdf_txt(t) {
+		return String(t === null || t === undefined ? '' : t).replace(/→/g, '->').replace(/≥/g, '>=').replace(/…/g, '...')
+			.replace(/[–—]/g, '-').replace(/[“”]/g, '"').replace(/[‘’]/g, "'").replace(/[^\x20-\x7E -ÿ]/g, '');
+	}
+
+	async export_pdf() {
+		const { jsPDF } = window.jspdf;
+		const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+		const PW = 842, PH = 595, M = 36;
+		const t = (x) => this.pdf_txt(x);
+		const sc = this.scope_text();
+		const rep = this.report();
+		const navy = [31, 78, 121], slate = [91, 107, 123], ink = [26, 43, 60];
+		const footer = () => {
+			doc.setFontSize(8).setTextColor(...slate).setFont('helvetica', 'normal');
+			doc.text(t(`Pathways Recruitment Analytics · ${sc.unit} · ${sc.dates}`), M, PH - 18);
+			doc.text(String(doc.getNumberOfPages()), PW - M, PH - 18, { align: 'right' });
+		};
+		const rgb = (hex) => { const h = String(hex || '#6B7A8A').replace('#', ''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)); };
+		// cover: banner + both KPI rows
+		doc.setFillColor(...navy).rect(0, 0, PW, 110, 'F');
+		doc.setFont('helvetica', 'bold').setFontSize(24).setTextColor(255, 255, 255).text(t(__('Pathways Recruitment Analytics')), M, 58);
+		doc.setFont('helvetica', 'normal').setFontSize(12).text(t(`${sc.unit} · ${sc.preset} · ${sc.dates} (${__('{0} days', [sc.days])}) · ${__('generated')} ${frappe.datetime.now_datetime().slice(0, 16)}`), M, 84);
+		let y = 150;
+		rep.forEach(part => {
+			doc.setFont('helvetica', 'bold').setFontSize(13).setTextColor(...navy).text(t(part.title), M, y);
+			y += 12;
+			const bw = (PW - 2 * M - 5 * 10) / 6;
+			part.kpis.forEach((k, i) => {
+				const x = M + i * (bw + 10);
+				doc.setDrawColor(221, 227, 234).setFillColor(255, 255, 255).roundedRect(x, y, bw, 74, 4, 4, 'FD');
+				doc.setFillColor(...rgb(k.color)).rect(x, y, bw, 3, 'F');
+				doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(...slate).text(t(String(k.label).toUpperCase()), x + 8, y + 18, { maxWidth: bw - 16 });
+				doc.setFont('helvetica', 'bold').setFontSize(16).setTextColor(...ink).text(t(k.value), x + 8, y + 42, { maxWidth: bw - 16 });
+				doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(...slate).text(doc.splitTextToSize(t(k.sub || ''), bw - 16).slice(0, 2), x + 8, y + 58);
+			});
+			y += 104;
+		});
+		doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(...slate);
+		doc.text(doc.splitTextToSize(t(__('Each page shows one chart: what it shows, the key point, the numbers and how it is counted. Applications are counted on the application date, offers on the day the offer was made, recruiter work on the day of the status change. Source: Pathways (same data and permissions as the Pathways Overall Dashboard).')), PW - 2 * M), M, y + 6);
+		footer();
+
+		for (const part of rep) {
+			for (const sp of part.specs) {
+				doc.addPage();
+				doc.setFillColor(...navy).rect(0, 0, PW, 6, 'F');
+				doc.setFont('helvetica', 'normal').setFontSize(9).setTextColor(...slate).text(t(part.title), M, 30);
+				doc.setFont('helvetica', 'bold').setFontSize(16).setTextColor(...navy).text(t(`${sp.no}. ${sp.title}`), M, 52);
+				doc.setFont('helvetica', 'normal').setFontSize(10).setTextColor(...ink);
+				const about = doc.splitTextToSize(t(`${__('What this shows')}: ${this.about_file(sp)}`), PW - 2 * M);
+				doc.text(about, M, 72);
+				let yy = 72 + about.length * 12 + 6;
+				const hasTable = sp.table && sp.table.rows.length;
+				// A short table (≤ 3 columns) sits beside the chart; a wider one goes under it.
+				const below = hasTable && (sp.layout === 'full' || sp.table.head.length > 3);
+				const chartW = hasTable && !below ? 470 : PW - 2 * M;
+				if (sp.empty) {
+					doc.setFontSize(11).setTextColor(...slate).text(t(sp.empty), M, yy + 20);
+					yy += 40;
+				} else {
+					const svg = this.svg(sp, POD_INS_PRINT, this.print_size(sp));
+					const [w, h] = this.svg_dims(svg);
+					const png = await this.svg_png(svg, w, h);
+					const maxH = below ? 200 : 330;
+					let iw = chartW, ih = (h / w) * iw;
+					if (ih > maxH) { ih = maxH; iw = (w / h) * ih; }
+					if (png) doc.addImage(png, 'PNG', M, yy, iw, ih, undefined, 'FAST');
+					const leg = sp.legend || (sp.series && sp.series.length > 1 ? sp.series : null);
+					if (leg) {
+						let lx = M;
+						doc.setFontSize(8.5);
+						leg.forEach(l => {
+							doc.setFillColor(...rgb(l.color)).rect(lx, yy + ih + 6, 8, 8, 'F');
+							doc.setTextColor(...ink).text(t(l.label), lx + 11, yy + ih + 13);
+							lx += doc.getTextWidth(t(l.label)) + 26;
+						});
+						ih += 16;
+					}
+					if (hasTable && !below) this.pdf_table(doc, sp.table, M + chartW + 16, yy, PW - M - (M + chartW + 16), t);
+					yy += ih + 12;
+					if (below) yy = this.pdf_table(doc, sp.table, M, yy, PW - 2 * M, t, sp.id === 'rec' ? 6 : 8) + 8;
+				}
+				if (sp.point) {
+					doc.setFont('helvetica', 'bold').setFontSize(10).setTextColor(...navy).text(t(__('Key point')), M, Math.min(yy + 8, PH - 96));
+					doc.setFont('helvetica', 'normal').setTextColor(...ink);
+					const pl = doc.splitTextToSize(t(sp.point), PW - 2 * M);
+					doc.text(pl, M, Math.min(yy + 22, PH - 82));
+					yy = Math.min(yy + 22, PH - 82) + pl.length * 12;
+				}
+				doc.setFontSize(8.5).setTextColor(...slate);
+				const how = doc.splitTextToSize(t(`${__('How it is counted')}: ${sp.how}`), PW - 2 * M);
+				doc.text(how.slice(0, 5), M, Math.min(yy + 12, PH - 30 - Math.min(5, how.length) * 10));
+				footer();
+				// long tables (recruiters, jobs) in full on their own pages
+				if (sp.table && sp.table.rows.length > 12 && ['rec', 'o_location'].includes(sp.id)) {
+					for (let i = 0; i < sp.table.rows.length; i += 26) {
+						doc.addPage();
+						doc.setFont('helvetica', 'bold').setFontSize(13).setTextColor(...navy).text(t(`${sp.title} – ${__('all rows')}`), M, 40);
+						this.pdf_table(doc, { head: sp.table.head, rows: sp.table.rows.slice(i, i + 26) }, M, 52, PW - 2 * M, t, 26);
+						footer();
+					}
+				}
+			}
+		}
+		doc.save(this.file_name('pdf'));
+	}
+
+	// A simple ruled table; returns the y below it.
+	pdf_table(doc, tb, x, y, w, t, maxRows = 12) {
+		const cols = tb.head.length;
+		const first = Math.min(w * 0.34, 170);
+		const cw = cols > 1 ? (w - first) / (cols - 1) : w;
+		const X = (i) => x + (i ? first + (i - 1) * cw : 0);
+		const rows = tb.rows.slice(0, maxRows);
+		doc.setFont('helvetica', 'bold').setFontSize(7.5);
+		const hh = Math.max(...tb.head.map((h, i) => doc.splitTextToSize(t(h), (i ? cw : first) - 6).length)) * 9 + 6;
+		doc.setFillColor(31, 58, 90).rect(x, y, w, hh, 'F');
+		doc.setTextColor(255, 255, 255);
+		tb.head.forEach((h, i) => doc.text(doc.splitTextToSize(t(h), (i ? cw : first) - 6), X(i) + 3, y + 10));
+		y += hh;
+		doc.setFont('helvetica', 'normal').setFontSize(8).setTextColor(26, 43, 60);
+		const draw_row = (r, bold) => {
+			doc.setFont('helvetica', bold ? 'bold' : 'normal');
+			r.forEach((v, i) => {
+				const s = doc.splitTextToSize(t(this.cell_txt(v)), (i ? cw : first) - 6)[0] || '';
+				doc.text(s, X(i) + 3, y + 10.5);
+			});
+			y += 15;
+		};
+		rows.forEach((r, ri) => {
+			if (ri % 2) doc.setFillColor(246, 248, 250).rect(x, y, w, 15, 'F');
+			draw_row(r, false);
+		});
+		if (tb.foot) { doc.setDrawColor(31, 58, 90).line(x, y, x + w, y); draw_row(tb.foot, true); }
+		doc.setDrawColor(221, 227, 234).line(x, y, x + w, y);
+		if (tb.rows.length > rows.length) {
+			doc.setFont('helvetica', 'normal').setFontSize(7.5).setTextColor(91, 107, 123).text(t(__('… {0} more rows in the Excel download', [tb.rows.length - rows.length])), x, y + 11);
+			y += 14;
+		}
+		return y;
+	}
+
+	async export_ppt() {
+		const pptx = new window.PptxGenJS();
+		pptx.layout = 'LAYOUT_WIDE';     // 13.33 × 7.5 in
+		pptx.title = __('Pathways Recruitment Analytics');
+		const sc = this.scope_text();
+		const rep = this.report();
+		const NAVY = '1F4E79', TEXT = '1A2B3C', MUTED = '5B6B7B', FONT = 'Calibri';
+		const foot = (s) => s.addText(`${__('Pathways Recruitment Analytics')} · ${sc.unit} · ${sc.dates}`,
+			{ x: 0.4, y: 7.05, w: 9, h: 0.3, fontSize: 9, color: MUTED, fontFace: FONT });
+		const hex = (c) => String(c || '#2A78D6').replace('#', '').toUpperCase();
+
+		let s = pptx.addSlide();
+		s.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.33, h: 3.2, fill: { color: NAVY } });
+		s.addText(__('Pathways Recruitment Analytics'), { x: 0.6, y: 1.2, w: 12, h: 0.9, fontSize: 36, bold: true, color: 'FFFFFF', fontFace: FONT });
+		s.addText(`${sc.unit} · ${sc.preset} · ${sc.dates}`, { x: 0.6, y: 2.1, w: 12, h: 0.6, fontSize: 18, color: 'DCE6F2', fontFace: FONT });
+		s.addText(`${__('Analytics & Hiring Funnel')} · ${__('Offer Stage Analytics')}`, { x: 0.6, y: 3.6, w: 12, h: 0.5, fontSize: 16, color: TEXT, fontFace: FONT });
+		s.addText(`${__('Generated')} ${frappe.datetime.now_datetime().slice(0, 16)}`, { x: 0.6, y: 6.6, w: 6, h: 0.4, fontSize: 11, color: MUTED, fontFace: FONT });
+
+		for (const part of rep) {
+			s = pptx.addSlide();
+			s.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.33, h: 1.15, fill: { color: NAVY } });
+			s.addText(part.title, { x: 0.4, y: 0.2, w: 12.5, h: 0.75, fontSize: 26, bold: true, color: 'FFFFFF', fontFace: FONT });
+			part.kpis.forEach((k, i) => {
+				const x = 0.4 + (i % 3) * 4.2, y = 1.6 + Math.floor(i / 3) * 2.6;
+				s.addShape(pptx.ShapeType.rect, { x, y, w: 4, h: 2.3, fill: { color: 'FFFFFF' }, line: { color: 'DDE3EA', width: 1 } });
+				s.addShape(pptx.ShapeType.rect, { x, y, w: 4, h: 0.07, fill: { color: hex(k.color) }, line: { color: hex(k.color), width: 0 } });
+				s.addText(String(k.label).toUpperCase(), { x: x + 0.2, y: y + 0.2, w: 3.6, h: 0.4, fontSize: 11, color: MUTED, fontFace: FONT });
+				s.addText(String(k.value), { x: x + 0.2, y: y + 0.65, w: 3.6, h: 0.8, fontSize: 30, bold: true, color: TEXT, fontFace: FONT, fit: 'shrink' });
+				s.addText(k.sub || '', { x: x + 0.2, y: y + 1.5, w: 3.6, h: 0.6, fontSize: 11, color: MUTED, fontFace: FONT });
+			});
+			foot(s);
+
+			for (const sp of part.specs) {
+				s = pptx.addSlide();
+				s.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.33, h: 0.08, fill: { color: NAVY } });
+				s.addText(`${sp.no}. ${sp.title}`, { x: 0.4, y: 0.25, w: 12.5, h: 0.6, fontSize: 24, bold: true, color: NAVY, fontFace: FONT });
+				s.addText(this.about_file(sp), { x: 0.4, y: 0.85, w: 12.5, h: 0.6, fontSize: 12, color: TEXT, fontFace: FONT, valign: 'top' });
+				if (sp.empty) s.addText(sp.empty, { x: 0.4, y: 2.5, w: 8, h: 0.6, fontSize: 14, color: MUTED, fontFace: FONT });
+				else this.ppt_chart(pptx, s, sp, { x: 0.4, y: 1.55, w: 8.3, h: 5.3 }, hex, FONT);
+				const side = [];
+				if (sp.point) side.push({ text: __('Key point') + '\n', options: { bold: true, color: NAVY, fontSize: 13 } },
+					{ text: sp.point + '\n\n', options: { color: TEXT, fontSize: 12 } });
+				side.push({ text: __('How it is counted') + '\n', options: { bold: true, color: NAVY, fontSize: 11 } },
+					{ text: sp.how, options: { color: MUTED, fontSize: 10 } });
+				s.addText(side, { x: 9.0, y: 1.6, w: 3.95, h: 5.2, valign: 'top', fontFace: FONT, fit: 'shrink' });
+				foot(s);
+				if (sp.table && sp.table.rows.length && ['dist', 'tth', 'regavg', 'most', 'least', 'age', 'rec', 'o_status', 'o_gender', 'o_cycle', 'o_location'].includes(sp.id)) {
+					const per = 14, limit = sp.id === 'rec' ? 42 : 14;
+					for (let i = 0; i < Math.min(sp.table.rows.length, limit); i += per) {
+						const ts = pptx.addSlide();
+						ts.addText(`${sp.no}. ${sp.title} – ${__('numbers')}`, { x: 0.4, y: 0.25, w: 12.5, h: 0.6, fontSize: 22, bold: true, color: NAVY, fontFace: FONT });
+						const head = sp.table.head.map(h => ({ text: h, options: { bold: true, color: 'FFFFFF', fill: { color: '1F3A5A' } } }));
+						const body = sp.table.rows.slice(i, i + per).map(r => r.map(v => ({ text: this.cell_txt(v) })));
+						if (sp.table.foot && i + per >= Math.min(sp.table.rows.length, limit)) body.push(sp.table.foot.map(v => ({ text: this.cell_txt(v), options: { bold: true } })));
+						ts.addTable([head].concat(body), { x: 0.4, y: 1.0, w: 12.5, fontSize: 11, fontFace: FONT, color: TEXT,
+							border: { type: 'solid', color: 'DDE3EA', pt: 0.75 }, autoPage: false });
+						foot(ts);
+					}
+				}
+			}
+		}
+		await pptx.writeFile({ fileName: this.file_name('pptx') });
+	}
+
+	// The spec as a native PowerPoint chart (editable in PowerPoint).
+	ppt_chart(pptx, slide, sp, box, hex, FONT) {
+		const labels = sp.cats.map(c => String(c.label));
+		const base = Object.assign({}, box, { fontFace: FONT, catAxisLabelFontSize: 11, valAxisLabelFontSize: 10, dataLabelFontSize: 10,
+			showLegend: (sp.series || []).length > 1 || sp.type === 'donut', legendPos: 'b', legendFontSize: 11,
+			valGridLine: { color: 'E4E9EF', size: 0.5 }, catGridLine: { style: 'none' } });
+		if (sp.type === 'donut') {
+			const data = [{ name: sp.title, labels, values: sp.values.map(v => v[0] || 0) }];
+			slide.addChart(pptx.charts.DOUGHNUT, data, Object.assign(base, { holeSize: 55, showPercent: true, showValue: false,
+				chartColors: sp.cats.map(c => hex(c.color)), legendPos: 'r', dataLabelColor: 'FFFFFF' }));
+			return;
+		}
+		const data = sp.series.map((se, j) => ({ name: se.label, labels, values: sp.values.map(r => (r[j] === null || r[j] === undefined) ? 0 : r[j]) }));
+		const colors = sp.series.map(se => hex(se.color));
+		const horiz = sp.type === 'hbars';
+		const many = labels.length > 20;
+		slide.addChart(pptx.charts.BAR, data, Object.assign(base, {
+			barDir: horiz ? 'bar' : 'col', barGrouping: sp.stacked ? 'stacked' : 'clustered', chartColors: colors,
+			showValue: !many, dataLabelPosition: sp.stacked ? 'ctr' : 'outEnd', dataLabelColor: sp.stacked ? 'FFFFFF' : '1A2B3C',
+			catAxisOrientation: horiz ? 'maxMin' : 'minMax', barGapWidthPct: 60,
+			catAxisLabelFrequency: many ? Math.ceil(labels.length / 14) : 1
+		}));
+	}
+}
+
+const POD_INS_CSS = `
+.pins { --pins-navy:#1F4E79; --pins-head:#1F3A5A; container-type:inline-size; container-name:pins; }
+.pins.is-loading .pins-body { opacity:.55; pointer-events:none; transition:opacity .15s; }
+.pins-bar { display:flex; align-items:center; gap:12px; flex-wrap:wrap; background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-bottom:14px; box-shadow:var(--shadow); }
+.pins-seg { display:inline-flex; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+.pins-preset { border:0; border-right:1px solid var(--border); background:var(--bg); color:var(--text-2); padding:6px 12px; font-size:13px; font-weight:500; cursor:pointer; white-space:nowrap; }
+.pins-preset:last-child { border-right:0; }
+.pins-preset:hover { background:var(--hover); }
+.pins-preset.is-on { background:var(--pins-navy); color:#fff; }
+:root[data-theme="dark"] .pins-preset.is-on { background:var(--brand); }
+.pins-custom { display:flex; gap:6px; align-items:center; }
+.pins-date-l { display:flex; align-items:center; gap:6px; margin:0; font-size:12.5px; color:var(--muted); font-weight:600; }
+.pins-custom input, .pins-unit { border:1px solid var(--border); border-radius:8px; padding:4px 10px; font-size:13px; background:var(--bg); color:var(--text); height:32px; }
+.pins-unit-l { display:flex; gap:8px; align-items:center; margin:0; font-size:12.5px; color:var(--muted); font-weight:600; }
+.pins-unit { min-width:210px; }
+.pins-dl-l { font-size:11px; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); font-weight:700; margin-left:4px; }
+.pins-btn { display:inline-flex; align-items:center; gap:7px; border:1px solid var(--border); background:var(--bg); color:var(--text); border-radius:8px; padding:6px 13px; font-size:13.5px; font-weight:600; cursor:pointer; white-space:nowrap; }
+.pins-btn:hover { border-color:var(--pins-navy); color:var(--pins-navy); }
+:root[data-theme="dark"] .pins-btn:hover { border-color:var(--link); color:var(--link); }
+.pins-btn.is-busy { opacity:.6; cursor:progress; }
+.pins-btn-sm { padding:4px 10px; font-size:12.5px; font-weight:600; }
+.pins-icon-btn { padding:6px 8px; }
+.pins-parts { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin:0 0 14px; }
+.pins-parts-t, .pins-dl { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.pins-part { border:1px solid var(--border); background:var(--bg); padding:8px 18px; font-size:14px; font-weight:600; color:var(--text-2); border-radius:8px; cursor:pointer; }
+.pins-part:hover { border-color:var(--pins-navy); }
+.pins-part.is-on { background:var(--pins-navy); border-color:var(--pins-navy); color:#fff; }
+:root[data-theme="dark"] .pins-part.is-on { background:var(--brand); border-color:var(--brand); }
+.pins-banner { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; background:linear-gradient(90deg, #1F4E79, #2A609A); color:#fff; border-radius:12px; padding:18px 22px; margin-bottom:14px; }
+.pins-banner-t { font-size:21px; font-weight:700; letter-spacing:-.01em; }
+.pins-banner-s { font-size:13.5px; opacity:.9; margin-top:4px; }
+.pins-banner-l { font-size:12.5px; opacity:.75; margin-top:6px; max-width:900px; }
+.pins-banner-hint { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:10px; font-size:12.5px; background:rgba(255,255,255,.12); border-radius:8px; padding:6px 10px; width:fit-content; }
+.pins-banner-hint .pins-btn { background:#fff; color:#1F4E79; border-color:#fff; }
+.pins-empty { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; min-height:160px; color:var(--muted); font-size:13px; text-align:center; padding:16px; }
+.pins-banner-u { font-size:12.5px; opacity:.8; white-space:nowrap; }
+.pins-lead { margin:0 0 12px; color:var(--text-2); font-size:13.5px; }
+.pins-kpis { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:12px; margin-bottom:16px; }
+.pins-kpi { background:var(--bg); border:1px solid var(--border); border-top:3px solid var(--k); border-radius:10px; padding:12px 14px 12px; min-height:112px; display:flex; flex-direction:column; }
+.pins-kpi.is-click { cursor:pointer; }
+.pins-kpi.is-click:hover, .pins-kpi.is-click:focus-visible { box-shadow:0 4px 14px rgba(16,24,40,.08); outline:none; }
+.pins-kpi-l { display:flex; align-items:center; gap:6px; font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); font-weight:700; }
+.pins-kpi-v { font-size:24px; font-weight:700; color:var(--text); font-variant-numeric:tabular-nums; margin-top:8px; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pins-kpi-s { margin-top:6px; font-size:12.5px; color:var(--muted); line-height:1.4; }
+.pins-grid { display:grid; grid-template-columns:repeat(6, minmax(0,1fr)); gap:16px; }
+.pins-card { grid-column:span 3; background:var(--bg); border:1px solid var(--border); border-radius:12px; padding:16px 18px; display:flex; flex-direction:column; gap:10px; min-width:0; }
+.pins-card.is-third { grid-column:span 2; }
+.pins-card.is-full { grid-column:1 / -1; }
+.pins-card-h { display:flex; align-items:flex-start; gap:12px; }
+.pins-card-tt { flex:1; min-width:0; }
+.pins-card-t { display:flex; align-items:center; gap:9px; font-size:15.5px; font-weight:700; color:var(--text); }
+.pins-card-t .pod-info { margin-left:2px; }
+.pins-no { display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:6px; background:var(--pins-navy); color:#fff; font-size:12px; font-weight:700; flex:none; }
+.pins-card-sub { font-size:12.5px; color:var(--muted); margin-top:3px; line-height:1.45; }
+.pins-legend { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px 14px; font-size:12.5px; color:var(--text-2); max-width:55%; }
+.pins-legend span { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.pins-dot { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:7px; vertical-align:-1px; flex:none; }
+.pins-card-b { display:flex; flex-direction:column; gap:12px; min-width:0; flex:1; }
+.pins-chart { width:100%; }
+.pins-chart .pins-svg { width:100%; height:auto; display:block; }
+.pins-donut-w .pins-svg { max-width:560px; }
+.pins-note { font-size:12.5px; line-height:1.5; color:var(--muted); border-top:1px solid var(--border-soft); padding-top:8px; }
+.pins-note b { color:var(--text); }
+.pins-tbl-wrap { overflow:auto; border:1px solid var(--border); border-radius:8px; }
+.pins-tbl-wrap.is-tall { max-height:440px; }
+.pins-tbl { width:100%; border-collapse:collapse; font-size:13px; }
+.pins-tbl th { position:sticky; top:0; background:var(--pins-head); color:#fff; font-weight:600; font-size:12px; text-align:left; padding:9px 10px; white-space:normal; vertical-align:bottom; z-index:1; }
+.pins-tbl td { padding:8px 10px; border-bottom:1px solid var(--border-soft); color:var(--text); white-space:nowrap; max-width:300px; overflow:hidden; text-overflow:ellipsis; }
+.pins-tbl tbody tr:nth-child(even) td { background:var(--bg-soft); }
+.pins-tbl td:first-child { font-weight:600; }
+.pins-tbl tfoot td { font-weight:700; border-top:2px solid var(--border); border-bottom:0; background:var(--bg); }
+.pins-tbl .n { text-align:right; font-variant-numeric:tabular-nums; }
+.pins-tbl td.n .pins-cv { display:block; }
+.pins-tbl .pins-cs { display:block; color:var(--muted); font-size:11px; font-weight:400; }
+.pins-tbl tr.is-click { cursor:pointer; }
+.pins-tbl tr.is-click:hover td, .pins-tbl tr.is-click:focus-visible td { background:var(--hover); outline:none; }
+.pins-stats { display:grid; grid-template-columns:repeat(auto-fit, minmax(118px,1fr)); gap:8px; }
+.pins-stats-6 { grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px; }
+.pins-stat { text-align:left; border:1px solid var(--border); border-top:3px solid var(--c, var(--border)); border-radius:8px; padding:8px 10px; background:var(--bg); display:flex; flex-direction:column; min-width:0; }
+.pins-stat.is-click { cursor:pointer; font:inherit; }
+.pins-stat.is-click:hover { border-color:var(--pins-navy); }
+.pins-stat span { font-size:11.5px; color:var(--muted); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pins-stat b { font-size:18px; color:var(--text); font-variant-numeric:tabular-nums; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pins-stat small { color:var(--muted); font-size:11.5px; }
+.pins-rank { display:flex; flex-direction:column; gap:10px; }
+.pins-rank-r { display:grid; grid-template-columns:28px minmax(0,1fr) auto 12px; gap:12px; align-items:center; text-align:left; width:100%; border:1px solid var(--border); border-radius:10px; background:var(--bg); padding:11px 14px; cursor:pointer; font:inherit; color:inherit; }
+.pins-rank-r:hover, .pins-rank-r:focus-visible { border-color:var(--pins-navy); box-shadow:0 2px 10px rgba(16,24,40,.06); outline:none; }
+.pins-rank-no { width:26px; height:26px; border-radius:50%; color:#fff; font-size:12.5px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; }
+.pins-rank-m { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.pins-rank-m b { font-size:13.5px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pins-rank-m small { font-size:12px; color:var(--muted); line-height:1.35; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.pins-rank-m small b { font-size:12px; color:var(--text); }
+.pins-rank-bar { height:5px; border-radius:3px; background:var(--border-soft); overflow:hidden; }
+.pins-rank-bar i { display:block; height:100%; border-radius:3px; }
+.pins-rank-v { text-align:right; display:flex; flex-direction:column; }
+.pins-rank-v b { font-size:16px; color:var(--text); font-variant-numeric:tabular-nums; }
+.pins-rank-v small { font-size:11.5px; color:var(--muted); }
+.pins-rank-go { color:var(--muted); font-size:18px; }
+.pins-more { align-self:flex-start; }
+.pins-chips { display:flex; flex-wrap:wrap; gap:8px; }
+.pins-chip { border:1px solid var(--border); border-left:3px solid var(--c); border-radius:6px; padding:5px 10px; font-size:12.5px; color:var(--text-2); }
+.pins-chip b { font-size:17px; color:var(--text); margin-right:4px; }
+.pins-cyc { display:flex; flex-direction:column; gap:12px; padding-top:4px; }
+.pins-cyc-r { display:grid; grid-template-columns:170px minmax(0,1fr) 120px; gap:14px; align-items:center; cursor:pointer; border-radius:6px; }
+.pins-cyc-r:hover .pins-cyc-track, .pins-cyc-r:focus-visible .pins-cyc-track { box-shadow:0 0 0 2px var(--border); }
+.pins-cyc-r:focus-visible { outline:none; }
+.pins-cyc-u { font-size:13.5px; font-weight:600; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pins-cyc-u .pins-dot { border-radius:50%; }
+.pins-cyc-track { display:flex; align-items:center; height:28px; background:var(--bg-soft); border:1px solid var(--border-soft); border-radius:6px; overflow:hidden; }
+.pins-cyc-fill { display:flex; align-items:center; justify-content:flex-end; height:100%; border-radius:5px; background:linear-gradient(90deg, color-mix(in srgb, var(--c) 45%, #fff), var(--c)); flex:none; }
+.pins-cyc-fill b { color:#fff; font-size:12.5px; padding:0 9px; white-space:nowrap; }
+.pins-cyc-out b { color:var(--text); font-size:12.5px; padding:0 8px; white-space:nowrap; }
+.pins-cyc-n { font-size:12.5px; color:var(--muted); text-align:right; display:flex; flex-direction:column; }
+.pins-cyc-n small { font-size:11.5px; }
+.pins-cyc-axis { display:grid; grid-template-columns:170px minmax(0,1fr) 120px; gap:14px; }
+.pins-cyc-ticks { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); border-top:1px solid var(--border); padding-top:4px; }
+.pins-cyc-ticks i { font-style:normal; }
+.pins-loc { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:28px; align-items:start; }
+.pins-loc-map .pod-india { max-width:560px; margin:0 auto; }
+.pins-loc-h { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--text-2); font-weight:700; margin-bottom:6px; }
+.pins-loc-r { display:grid; grid-template-columns:18px minmax(0,220px) minmax(0,1fr) 92px; gap:10px; align-items:center; padding:6px 4px; border-radius:6px; cursor:pointer; }
+.pins-loc-r:hover, .pins-loc-r:focus-visible { background:var(--hover); outline:none; }
+.pins-loc-badge i { display:inline-flex; width:16px; height:16px; align-items:center; justify-content:center; font-size:10px; font-style:normal; font-weight:700; color:var(--muted); background:var(--bg-soft); border:1px solid var(--border); border-radius:3px; }
+.pins-loc-n { font-size:13px; color:var(--text); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pins-loc-bar { display:flex; height:14px; border-radius:2px; overflow:hidden; }
+.pins-loc-bar i { display:block; height:100%; }
+.pins-loc-v { display:flex; justify-content:flex-end; gap:10px; align-items:baseline; }
+.pins-loc-v b { font-size:13.5px; color:var(--text); font-variant-numeric:tabular-nums; }
+.pins-loc-v small { font-size:11.5px; color:var(--muted); min-width:38px; text-align:right; }
+.pins-rec-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.pins-rec-bar label { display:flex; align-items:center; gap:8px; margin:0; font-size:12.5px; color:var(--muted); font-weight:600; }
+.pins-rec-bar select { border:1px solid var(--border); border-radius:8px; padding:3px 8px; font-size:13px; background:var(--bg); color:var(--text); height:30px; }
+.pins-link { color:var(--link); font-weight:600; }
+.pins-pill { display:inline-block; border:1px solid var(--border); background:var(--bg-soft); border-radius:10px; padding:1px 9px; font-size:11.5px; color:var(--text-2); font-weight:500; }
+.pins-hbar { display:inline-block; width:56px; height:5px; border-radius:3px; background:var(--border-soft); margin-right:8px; vertical-align:middle; overflow:hidden; }
+.pins-hbar i { display:block; height:100%; background:var(--pins-navy); border-radius:3px; }
+.pins-good { color:#2F7D4F; font-weight:700; }
+.pins-pop-bar { display:flex; align-items:center; gap:10px; margin:10px 0 8px; flex-wrap:wrap; }
+.pins-pop-bar .pins-q { max-width:320px; }
+.pins-pop-bar .pins-open { margin-left:auto; }
+.pins-card.is-third .pins-card-h { flex-wrap:wrap; }
+.pins-card.is-third .pins-legend { max-width:none; justify-content:flex-start; }
+.pins-card.is-third .pins-tbl th, .pins-card.is-third .pins-tbl td { padding:7px 6px; font-size:12px; }
+.pins-card.is-third .pins-tbl { table-layout:fixed; }
+.pins-card.is-third .pins-tbl th { font-size:11px; }
+.pins-card.is-third .pins-tbl th:first-child { width:34%; }
+.pins-card.is-third .pins-tbl td { overflow:hidden; text-overflow:ellipsis; }
+.pins-card.is-third .pins-tbl th:first-child, .pins-card.is-third .pins-tbl td:first-child { padding-left:9px; }
+@container pins (max-width: 1000px) { .pins-kpis { grid-template-columns:repeat(3, minmax(0,1fr)); } .pins-card.is-third { grid-column:span 3; } }
+@container pins (max-width: 900px) { .pins-card, .pins-card.is-third { grid-column:1 / -1; } .pins-loc { grid-template-columns:minmax(0,1fr); } .pins-legend { max-width:none; justify-content:flex-start; } .pins-card-h { flex-wrap:wrap; } }
+@container pins (max-width: 560px) { .pins-kpis { grid-template-columns:repeat(2, minmax(0,1fr)); } .pins-unit { min-width:0; } .pins-cyc-r, .pins-cyc-axis { grid-template-columns:110px minmax(0,1fr) 80px; } .pins-loc-r { grid-template-columns:18px minmax(0,130px) minmax(0,1fr) 80px; } }
+@media (prefers-reduced-motion: reduce) { .pins.is-loading .pins-body { transition:none; } }
 `;
