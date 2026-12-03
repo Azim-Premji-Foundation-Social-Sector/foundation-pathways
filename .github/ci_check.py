@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """CI checks for the ms_calendar Frappe app. No Frappe install needed.
 
-Runs on GitHub Actions for every pull request (.github/workflows/ci.yml),
-and locally:  python3 .github/ci_check.py [--root PATH]
+Runs on GitHub Actions for every pull request (.github/workflows/ci.yml, one
+job per check group), and locally:
+  python3 .github/ci_check.py [--root PATH] [--only python,hooks,json,js,secrets]
 
 Each check is a problem this repo has really had:
   1. python-syntax   every .py compiles.
@@ -275,14 +276,27 @@ def check_secrets(root, res):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    ap.add_argument("--only", default="python,hooks,json,js,secrets",
+                    help="comma list of check groups: python, hooks, json, js, secrets (default: all)")
     args = ap.parse_args()
     root = os.path.abspath(args.root)
+    groups = {g.strip() for g in args.only.split(",") if g.strip()}
+    unknown = groups - {"python", "hooks", "json", "js", "secrets"}
+    if unknown:
+        ap.error(f"unknown check group(s): {', '.join(sorted(unknown))}")
     res = Result()
-    check_python(root, res)
-    check_hooks(root, res)
-    check_json(root, res)
-    check_js(root, res)
-    check_secrets(root, res)
+    if "python" in groups:
+        check_python(root, res)
+    if "hooks" in groups:
+        check_hooks(root, res)
+    if "json" in groups:
+        check_json(root, res)
+    if "js" in groups:
+        check_js(root, res)
+        if not shutil.which("node"):
+            res.fail("js-syntax", "-", "node is not installed")
+    if "secrets" in groups:
+        check_secrets(root, res)
 
     order = ["python-syntax", "app-imports", "hooks-paths", "hooks-assets", "json", "js-syntax", "no-submittable", "secrets"]
     failed = {c for c, _, _ in res.errors}

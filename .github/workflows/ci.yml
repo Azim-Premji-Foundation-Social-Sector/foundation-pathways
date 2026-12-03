@@ -1,7 +1,9 @@
 name: CI
 
-# Runs .github/ci_check.py (no Frappe install needed, ~2 s) on every pull
-# request into the release branches and on every push to develop.
+# One job per check group, so every check shows by name on the pull request.
+# Fast jobs run .github/ci_check.py (no Frappe needed, a few seconds each);
+# "Frappe v15 import" installs Frappe version-15 (what UAT and live run) and
+# imports every module of the app.
 on:
   pull_request:
     branches: [develop, Develop-UAT, Develop-live, main]
@@ -13,14 +15,47 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  checks:
-    name: ms_calendar checks
+  python:
+    name: Python syntax & app imports
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python .github/ci_check.py --only python
+
+  hooks:
+    name: hooks.py paths & asset files
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python .github/ci_check.py --only hooks
+
+  json:
+    name: JSON & DocType rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python .github/ci_check.py --only json
+
+  js:
+    name: JS syntax
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -29,5 +64,32 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
-      - name: Syntax, app imports, hooks paths/assets, JSON, JS, no-submittable, secrets
-        run: python .github/ci_check.py
+      - run: python .github/ci_check.py --only js
+
+  secrets:
+    name: Secrets scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python .github/ci_check.py --only secrets
+
+  frappe-import:
+    name: Frappe v15 import (all modules)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install Frappe version-15 + app dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "frappe @ https://github.com/frappe/frappe/archive/refs/heads/version-15.tar.gz" anthropic "setuptools<70"
+      - run: python .github/frappe_import_check.py
