@@ -2093,8 +2093,9 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	//
 	// Column -> status mapping, confirmed/corrected by the recruiter
 	// 2026-09-04:
-	//   "Admit Card Sent"  counts "Test Process" (there's also a literal
-	//     "Admit Card Sent" option, unused in practice — included too).
+	//   "Test Initiated" (was "Admit Card Sent", renamed 2026-12-03 at the
+	//     recruiter's request) counts "Test Initiated" + "Test Process"
+	//     (+ the old literal "Admit Card Sent" option, unused in practice).
 	//   "Assessment Pass"  counts "Test Select" (+ "Assessment Passed").
 	//   "Assessment Fail"  counts "Test Reject" (+ "Assessment Failed").
 	//   "Functional Round" is this app's "Subject Round" for School
@@ -2130,7 +2131,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		{ label: 'CV Screening Pending', key: 'cv_pending', statuses: ['New Applicant', 'Pending', 'Correction Pending', 'Pending for Correction', 'PI Edited'] },
 		{ label: 'CV Rejected', key: 'cv_rejected', statuses: ['CV Reject', 'Rejected', 'Not Selected', 'Duplicated', 'Blacklisted', 'Blocklisted', 'Blocklist'] },
 		{ label: 'On Hold', key: 'on_hold', statuses: ['On Hold', 'Test Hold'] },
-		{ label: 'Admit Card Sent', key: 'admit_card_sent', statuses: ['Test Process', 'Admit Card Sent'] },
+		{ label: 'Test Initiated', key: 'admit_card_sent', statuses: ['Test Initiated', 'Test Process', 'Admit Card Sent'] },
 		{ label: 'Test Select', key: 'assessment_pass', statuses: ['Test Select', 'Assessment Passed'] },
 		{ label: 'Test Reject', key: 'assessment_fail', statuses: ['Test Reject', 'Assessment Failed'] },
 		{ label: 'Recruiter Round Scheduled', key: 'rr_sched', statuses: ['Recruiter Round', 'Recruiter Round Scheduled', 'Recruiter Round-Interview Scheduled'] },
