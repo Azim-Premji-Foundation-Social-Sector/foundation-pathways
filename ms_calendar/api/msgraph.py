@@ -1777,6 +1777,10 @@ def _send_scholarship_feedback_submitted_email(feedback_doc):
     """Every panel member of the interview gets the submitted answers; each
     later submission for the same interview is a reply in the SAME email
     thread and carries every submission so far."""
+    # 2026-12-03: the user asked to stop this panel email in every unit
+    # (one email to the whole panel each time someone submits feedback).
+    # Pending-feedback reminders still go to those who haven't submitted.
+    return
     from frappe.core.doctype.communication.email import _make as make_communication
     from frappe.utils import format_datetime, formatdate
 

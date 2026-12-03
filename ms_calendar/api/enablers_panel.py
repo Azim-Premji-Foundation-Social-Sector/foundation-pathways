@@ -445,6 +445,10 @@ def on_feedback_submitted(feedback_doctype, feedback_name):
 
 
 def _email_panel_submitted(schedule, f, fb):
+	# 2026-12-03: the user asked to stop this panel email in every unit
+	# (one email to the whole panel each time someone submits feedback).
+	# Pending-feedback reminders still go to those who haven't submitted.
+	return
 	panel = panel_members(schedule, cc=True)
 	if not panel:
 		return

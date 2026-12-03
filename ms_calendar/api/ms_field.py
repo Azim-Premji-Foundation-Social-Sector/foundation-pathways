@@ -1094,8 +1094,13 @@ def _field_panel_url(feedback_url, panel, names):
     return f"{feedback_url}{'&' if '?' in feedback_url else '?'}panel={token}"
 
 
-def _field_panel_feedback_block(feedback_url, panel_emails):
+def _field_panel_feedback_block(feedback_url, panel_emails, update_link=False):
     """The feedback-link part of the panel invite (one email, the invite).
+
+    update_link (Field invites): a second button, "Update your feedback", for
+    a panel member who has already submitted — the same link + apf_update=1.
+    The form then shows their own submission read-only with one "Updated
+    feedback" box (feedback_update.self_update_link + feedback_form_draft.js).
 
     ONE button for the whole panel. The invite is one Outlook meeting, so
     every panel member gets the same body and link:
@@ -1128,7 +1133,20 @@ def _field_panel_feedback_block(feedback_url, panel_emails):
         + "Click <b>Save</b> to keep a draft on your device and finish it later from the same link; "
         "your feedback is recorded only when you click <b>Submit</b>.</p>"
     )
-    return f"<p><b>Feedback Form Link:</b><br>{buttons}</p>{note}"
+    update_html = ""
+    if update_link and panel:
+        update_url = f"{url}{'&' if '?' in url else '?'}apf_update=1"
+        update_html = (
+            "<p><b>Already submitted?</b><br>"
+            f'<a href="{update_url}" target="_blank" '
+            'style="display:inline-block;margin:6px 8px 0 0;padding:8px 18px;background-color:#ffffff;'
+            'color:#1d4ed8;text-decoration:none;border:1px solid #1d4ed8;border-radius:4px;font-weight:600;font-size:13px;">'
+            "Update your feedback</a></p>"
+            '<p style="font-size:13px;color:#555555;">Your feedback can be submitted only once. To change it later, '
+            "use <b>Update your feedback</b>: your submitted answers are shown read-only and you add your update "
+            "in one box.</p>"
+        )
+    return f"<p><b>Feedback Form Link:</b><br>{buttons}</p>{note}{update_html}"
 
 
 # ── Feedback reminders logged on the schedule (Health / Scholarship) ────────
@@ -1209,7 +1227,9 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
     Recruiter Round  → base docs
     Round-1 (Subject / Education Capacity / Functional) → base + recruiter feedback
         (a Round-1 interview is where the round one feedback gets written,
-        so it isn't attached to its own invite)
+        so it isn't attached to its own invite). Health Functional Round
+        also carries the Technical Round feedback (Health: Recruiter →
+        Technical → Functional), when the applicant had one.
     Technical Round (Health, after Functional) → base + recruiter + round one feedback
     Round-2 (Demo / Leader Round-1) → base + recruiter + round one feedback
     Round-3 (Leader Round-2) → base + recruiter + round one + round two feedback
@@ -1261,6 +1281,12 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
         feedback = []
     elif is_round1:
         feedback = ["recruiter_round_feedback_form"]
+        # Health now runs Recruiter → Technical → Functional, so the
+        # Functional panel needs the Technical Round feedback too. A Health
+        # candidate with no Technical Round has no PDF: an empty field is
+        # skipped here and in check_field_interview_attachments.
+        if is_health and "functional round" in round_raw:
+            feedback.append("technical_feedback")
     elif is_technical or is_round2:
         feedback = ["recruiter_round_feedback_form", "round_one_feedback_from"]
         # School Teacher has a Demo Round before Leader Round-1; its feedback
@@ -1999,7 +2025,7 @@ def create_interview_event(
     cc_list = _field_without_candidate(cc_list, interviewee_email)
     hybrid_interviewer_list = _field_without_candidate(hybrid_interviewer_list, interviewee_email)
     feedback_html_block = _field_panel_feedback_block(
-        feedback_url, interviewer_list + hybrid_interviewer_list
+        feedback_url, interviewer_list + hybrid_interviewer_list, update_link=True
     )
     online_names = (
         _field_display_names(HybridInterviewersName or ", ".join(hybrid_interviewer_list))
@@ -3429,7 +3455,7 @@ def update_interview_event(
         doc.feedback_form_link,
     )
     feedback_html_block = _field_panel_feedback_block(
-        feedback_url, interviewer_list + hybrid_interviewer_list
+        feedback_url, interviewer_list + hybrid_interviewer_list, update_link=True
     )
 
     cc_line = f"<b>Cc:</b> {', '.join(cc_list)}<br>" if cc_list else ""
@@ -6172,6 +6198,10 @@ def send_field_feedback_submitted_email(doc, method=None):
 
 
 def _send_field_feedback_submitted_email(feedback_doc):
+    # 2026-12-03: the user asked to stop this panel email in every unit
+    # (one email to the whole panel each time someone submits feedback).
+    # Pending-feedback reminders still go to those who haven't submitted.
+    return
     from frappe.core.doctype.communication.email import _make as make_communication
     from frappe.utils import format_datetime, formatdate
 

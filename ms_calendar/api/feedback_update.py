@@ -18,6 +18,15 @@ form field, and in the desk it is read-only and hidden while empty.
 The link is the only key a Guest gets: an HMAC of doctype + name + email +
 requester with the site's encryption key, so it can't be altered to reach
 another submission.
+
+Self-service (2026-12-03): the interview invite also has "Update your
+feedback" (same link + apf_update=1, ms_field._field_panel_feedback_block).
+self_update_link() finds the caller's OWN submission for that interview and
+returns the same signed parameters, so the same read-only view + one box
+opens. The caller must be a proven panel member: signed in to the site, or
+the identity cookie from Microsoft sign-in / the email code
+(feedback_status.send_feedback_otp → verify_feedback_otp). The update email
+then goes to the recruiter who scheduled the interview.
 """
 
 import hashlib
@@ -25,6 +34,7 @@ import hmac
 from urllib.parse import quote, urlencode
 
 import frappe
+from frappe.rate_limiter import rate_limit
 from frappe.custom.doctype.custom_field.custom_field import create_custom_field
 from frappe.utils import escape_html, format_datetime, get_url, now_datetime, validate_email_address
 from frappe.utils.password import get_encryption_key
@@ -282,3 +292,60 @@ def submit_feedback_update(doctype, name, ue, ur, uk, text):
         except Exception:
             frappe.log_error(title="Feedback update: requester email", message=frappe.get_traceback())
     return {"ok": True, "saved_on": stamp}
+
+
+# ── interview invite: the panel member's own "Update your feedback" ─────
+def _own_feedback(doctype, link_id, email):
+    """Newest submission of `email` (Individual, or a Consolidated one that
+    lists them) for the interview this link is about, else None."""
+    from ms_calendar.api import feedback_status as fs
+
+    names = {email: ms_field._field_panelist_names([email]).get(email) or ""}
+    schedule = fs._find_schedule("field", doctype, link_id, [email], names)
+    filters = {"applicant_id": link_id}
+    if schedule:
+        # Feedback from before this interview belongs to an earlier one.
+        filters["creation"] = [">=", schedule.creation]
+    meta = frappe.get_meta(doctype)
+    wanted = fs.PANELIST_EMAIL_FIELDS + fs.PANELIST_NAME_FIELDS + fs.TYPE_FIELDS
+    fields = ["name", "owner", "creation"] + [f for f in wanted if meta.has_field(f)]
+    for fb in frappe.get_all(doctype, filters=filters, fields=fields, order_by="creation desc", limit=200):
+        if fs._covers("field", fb, [email], names):
+            return fb, schedule
+    return None, schedule
+
+
+@frappe.whitelist(allow_guest=True)
+@rate_limit(limit=60, seconds=60 * 60)
+def self_update_link(doctype, link_id):
+    """Invite → "Update your feedback". Returns
+    {"status": "ok", "params": {update_feedback, ue, ur, uk}} for the caller's
+    own submission, {"status": "verify"} when the caller isn't proven yet, or
+    {"status": "none", "me": email} when they have no submission here."""
+    from ms_calendar.api import feedback_status as fs
+
+    _check_doctype(doctype)
+    link_id = (link_id or "").strip()
+    user = (frappe.session.user or "").strip().lower()
+    candidates = [e for e in (user, fs._feedback_identity()) if e and "@" in e and e != "administrator"]
+    candidates = list(dict.fromkeys(candidates))
+    if not candidates:
+        return {"status": "verify"}
+    if not link_id:
+        return {"status": "none", "me": candidates[0]}
+    for email in candidates:
+        fb, schedule = _own_feedback(doctype, link_id, email)
+        if not fb:
+            continue
+        owner = (schedule.owner if schedule else "") or ""
+        requester = owner.lower() if "@" in owner and owner not in ("Administrator", "Guest") else ""
+        return {
+            "status": "ok",
+            "params": {
+                "update_feedback": fb.name,
+                "ue": email,
+                "ur": requester,
+                "uk": _sign(doctype, fb.name, email, requester),
+            },
+        }
+    return {"status": "none", "me": candidates[0]}

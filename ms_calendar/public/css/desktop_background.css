@@ -1,0 +1,37 @@
+/* Desktop page (/desk) background: a soft landscape picture behind the icon grid.
+ * Only the desktop page has the body class "desktop-page", so no other desk page changes.
+ * Dark mode gets its own darker picture. Loaded through app_include_css in hooks.py.
+ */
+body.desktop-page {
+	background-color: #e9f1f4;
+	background-image: url("/assets/ms_calendar/images/desktop-background.svg");
+	background-size: cover;
+	background-position: center bottom;
+	background-repeat: no-repeat;
+	background-attachment: fixed;
+	min-height: 100vh;
+}
+
+/* the header floats over the picture */
+body.desktop-page .desktop-navbar.navbar-container {
+	background-color: rgba(255, 255, 255, 0.72);
+	backdrop-filter: blur(8px);
+	-webkit-backdrop-filter: blur(8px);
+}
+
+/* the wrappers must stay see-through so the picture shows */
+body.desktop-page .desktop-wrapper,
+body.desktop-page .desktop-container,
+body.desktop-page .page-container,
+body.desktop-page .main-section {
+	background: transparent;
+}
+
+[data-theme="dark"] body.desktop-page {
+	background-color: #151e23;
+	background-image: url("/assets/ms_calendar/images/desktop-background-dark.svg");
+}
+
+[data-theme="dark"] body.desktop-page .desktop-navbar.navbar-container {
+	background-color: rgba(20, 26, 30, 0.72);
+}
