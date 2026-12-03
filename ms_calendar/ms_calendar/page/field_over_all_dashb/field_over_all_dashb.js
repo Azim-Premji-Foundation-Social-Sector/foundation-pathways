@@ -5,160 +5,53 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 		single_column: true
 	});
 
-	// ── Stage / row definitions ───────────────────────────────────────────
-	// Stages, rows and the status → row mapping follow the Field
-	// Registration Form workflow and come from the server
-	// (ms_calendar.api.reports.get_report_meta, with_pipeline=1) — the same
-	// definitions the Excel download uses, so screen and file always match.
-	// Each interview round has Select / Reject, plus Scheduled / Feedback
-	// Pending / Pending for candidates still in it, decided from their
-	// interview date on Field Interview Schedule (see pipelineKey).
-	let _meta = null;
+	// ── Data comes from the server ────────────────────────────────────────
+	// The page used to download every Field Registration Form record (~1.4
+	// lakh) and count in the browser — far too slow on live. Now the server
+	// counts (ms_calendar.api.ms_field.get_field_overall_data): the page gets
+	// the table numbers, status cards and drop-down options only, and the
+	// candidate rows behind a number are fetched when it is clicked
+	// (get_field_overall_records). Stages, rows and the state / RP-ST-HL-LH /
+	// pipeline-row rules all live on the server, shared with the Excel file.
 	let STAGES = [];
-
 	const DATA_COLS = ['RP', 'ST', 'HL', 'LH'];
 	const SUB_COLS = ['RP', 'ST', 'HL', 'LH', 'Total'];
-
-	function getCol(rec) {
-		// department is the standardized, reliable field — check it first.
-		// Exact-match here ("health" / "livelihood(s)") missed real live
-		// values like "Health - Field", "Health Urban", "Livelihoods -
-		// Field" and dropped ~15,500 records from this table entirely
-		// (not miscounted — absent). Substring match instead, same fix
-		// already applied to the role fallback below.
-		const dept = (rec.department || '').toLowerCase().trim();
-		if (dept.includes('health')) return 'HL';
-		if (dept.includes('livelihood')) return 'LH';
-		if (dept.includes('teacher')) return 'ST';
-		if (dept.includes('resource person')) return 'RP';
-		// department blank/unrecognized — fall back to role. Requiring an
-		// exact role string ("School Teacher" / one of 3 exact Resource
-		// Person variants) meant every other real value — "School Teacher
-		// - Barmer", "Cluster..." with different casing, etc. — fell
-		// through to `return null` too. Confirmed live: ~38,000 teacher
-		// records and ~12,000 resource-person records outside that exact
-		// list. Substring match here too.
-		const role = (rec.role || '').toLowerCase();
-		if (role.includes('teacher')) return 'ST';
-		if (role.includes('resource person')) return 'RP';
-		return null;
-	}
-
-	// State of the JOB applied for (job location on the application, else
-	// the linked Job Opening's location) — never the candidate's own
-	// native_state. Same matching as job_state() in api/reports.py.
-	function statesIn(text) {
-		var s = (text || '').toLowerCase();
-		if (!s) return [];
-		var found = _meta.states.filter(function (st) { return s.indexOf(st.toLowerCase()) !== -1; });
-		if (!found.length) {
-			found = Object.keys(_meta.aliases).filter(function (st) {
-				return _meta.aliases[st].some(function (k) { return s.indexOf(k) !== -1; });
-			});
-		}
-		return found;
-	}
-	function getRecState(r) {
-		if (r._state) return r._state;
-		var multi = false;
-		var texts = [r.location, _meta.jo[r.job_title]];
-		for (var i = 0; i < texts.length; i++) {
-			var found = statesIn(texts[i]);
-			if (found.length === 1) return (r._state = found[0]);
-			if (found.length || /all states/i.test(texts[i] || '')) multi = true;
-		}
-		return (r._state = multi ? _meta.multi : _meta.none);
-	}
-
-	// Applied date ('YYYY-MM-DD'): Date of Applied, else Application Date,
-	// else creation. Bulk imports carry a recent creation date for old
-	// applications, so creation can't be used for the date filter.
-	function appliedOf(r) {
-		return String(r.date_of_applied || r.application_date || r.creation || '').slice(0, 10);
-	}
-	function fyStart() {
-		var t = new Date();
-		var y = t.getMonth() >= 3 ? t.getFullYear() : t.getFullYear() - 1;
-		return y + '-04-01';
-	}
-
-	// Pipeline row key for a record — mirrors pipeline_row_key() in
-	// api/reports.py. "In a round" statuses split by the candidate's latest
-	// interview date for that round (or a sibling EC/Subject/Technical/
-	// Functional round): none → Pending, today or later → Scheduled,
-	// earlier → Feedback Pending.
-	function pipelineKey(r) {
-		if (r._pk) return r._pk;
-		var status = (r.application_status || '').trim();
-		var key = _meta.status_to_key[status];
-		var rnd = _meta.in_round[status];
-		if (!key && rnd) {
-			var dates = _meta.fis[r.name] || {};
-			var d = dates[rnd];
-			if (!d) {
-				Object.keys(dates).forEach(function (k) {
-					if (_meta.round_rank[k] === _meta.round_rank[rnd] && (!d || dates[k] > d)) d = dates[k];
-				});
-			}
-			var slug = rnd.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-			key = slug + (!d ? '_pending' : (d >= _meta.today ? '_scheduled' : '_feedback'));
-		}
-		return (r._pk = key || 'other');
-	}
-
-	let _allRecs = [], _states = [], _data = {};
-	let _ssSrcRecs = []; // records the currently-displayed summary cards were built from — read fresh at click time, not captured in a per-render closure (see renderSummary)
-
-	const ALL_HEADERS = [
-		'ID','Full Name','Status','Role','Department',
-		'Job State','Job Location','Native State','Native District','Source',
-		'Email','Phone','Alt Phone','Gender','DOB','Age',
-		'Education','Teaching Degree','Teaching Exp (Yr)','Teaching Exp (Mo)',
-		'Health Exp (Yr)','Health Exp (Mo)','Languages','Written Subject',
-		'Test Location','APF Associated','Former Employee',
-		'Shortlist Reason','Reject Reason','Hold Reason','Blocklist Reason','Applied On'
-	];
-
-	function fullRow(r) {
-		return [
-			r.name, r.full_name_aadhaar, r.application_status, r.role, r.department,
-			getRecState(r), r.location, r.native_state, r.native_district, r.opportunity,
-			r.email_address, r.phone_number, r.alternate_no, r.gender, r.dob, r.age,
-			r.highest_education, r.teaching_degrees, r.teaching_year, r.teachingexp_month,
-			r.health_expyear, r.health_expmonth, r.languages_known, r.written_subject,
-			r.test_location, r.apf_associated, r.former_employee,
-			r.reasons_for_shortlist, r.reasons_for_reject, r.hold_reason, r.blocklist_reason,
-			appliedOf(r)
-		];
-	}
+	let _states = [], _data = {}, _summary = [], _total = 0;
+	let _reqSeq = 0;   // ignore replies to older requests when filters change quickly
 
 	// ── Styles ────────────────────────────────────────────────────────────
 	$(wrapper).find('.page-content').append(`
 	<style>
-		.fod-bar{padding:12px 20px;background:#fff;border-bottom:1px solid #e5e7eb}
+		.fod-bar{margin:14px 20px 0;padding:12px 16px;background:#fff;border:1px solid #e5e7eb;border-radius:8px}
 		.fod-filters-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 		.fod-filters-div{width:1px;align-self:stretch;background:#e5e7eb;margin:0 2px}
 		.fod-bar label{font-size:12px;font-weight:600;color:#374151}
-		.fod-bar input[type=date],.fod-bar select{padding:5px 8px;border:1px solid #d1d5db;border-radius:5px;font-size:12px;color:#111;background:#fff;min-width:120px}
+		.fod-bar input[type=date],.fod-bar select{height:30px;padding:4px 8px;border:1px solid #d1d5db;border-radius:5px;font-size:12px;color:#111;background:#fff;min-width:120px}
 		.fod-dt{font-size:12px;color:#9ca3af}
 		.fod-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:6px;font-weight:600;font-size:12px;border:none;cursor:pointer;transition:background .15s,box-shadow .15s,transform .1s}
 		.btn-blue{background:#1e40af;color:#fff}.btn-blue:hover{background:#1d3a8a}
 		.btn-grey{background:#f3f4f6;color:#374151;border:1px solid #d1d5db}.btn-grey:hover{background:#e5e7eb}
-		.fod-xl-btn{display:inline-flex;align-items:center;gap:8px;padding:8px 18px;border-radius:7px;font-weight:700;font-size:13px;border:none;cursor:pointer;background:linear-gradient(180deg,#3b9eff,#1e7fe0);color:#fff;box-shadow:0 2px 5px rgba(30,127,224,.35);transition:box-shadow .15s,transform .1s}
-		.fod-xl-btn:hover{box-shadow:0 4px 10px rgba(30,127,224,.45);transform:translateY(-1px)}
-		.fod-xl-btn:active{transform:translateY(0);box-shadow:0 2px 4px rgba(30,127,224,.35)}
+		.fod-xl-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 14px;border-radius:6px;font-weight:600;font-size:12px;border:1px solid #2F7D4F;cursor:pointer;background:#2F7D4F;color:#fff;transition:background .15s}
+		.fod-xl-btn:hover{background:#276a43}
 		.fod-xl-btn:disabled{opacity:.7;cursor:wait;transform:none}
 		.fod-xl-btn .ic{display:inline-flex;font-size:14px}
 		.fod-xl-btn .spin{display:inline-block;width:13px;height:13px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:fod-spin .7s linear infinite}
 		@keyframes fod-spin{to{transform:rotate(360deg)}}
-		.fod-wrap{overflow:auto;padding:0 20px 10px;max-height:calc(100vh - 160px)}
+		.fod-sec{margin:14px 20px;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:14px 16px}
+		.fod-sec-h{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px;padding-bottom:8px;border-bottom:1px solid #e5e7eb}
+		.fod-sec-t{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#1A3550}
+		.fod-sec-s{font-size:12px;color:#6b7280}
+		.fod-wrap{overflow:auto;max-height:calc(100vh - 230px)}
 		.fod-load{padding:60px;text-align:center;color:#9ca3af;font-size:14px}
-		.fod-tbl{border-collapse:collapse;font-size:11px;white-space:nowrap}
-		.fod-tbl th,.fod-tbl td{border:1px solid #bbb;padding:3px 7px;text-align:center;vertical-align:middle}
-		.fod-tbl .c-stage{min-width:110px;font-weight:700;white-space:normal;position:sticky;left:0;z-index:12}
-		.fod-tbl .c-status{min-width:250px;text-align:left;white-space:normal;position:sticky;left:111px;z-index:12;box-shadow:3px 0 6px -3px rgba(0,0,0,.25)}
+		.fod-tbl{border-collapse:collapse;font-size:12px;white-space:nowrap}
+		.fod-tbl th,.fod-tbl td{border:1px solid #d5dce5;padding:7px 10px;text-align:center;vertical-align:middle;line-height:1.35}
+		.fod-tbl thead th{padding:8px 10px}
+		.fod-tbl .c-stage{width:130px;min-width:130px;max-width:130px;font-weight:700;white-space:normal;position:sticky;left:0;z-index:12}
+		.fod-tbl .c-status{min-width:260px;text-align:left;white-space:normal;position:sticky;left:131px;z-index:12;box-shadow:3px 0 6px -3px rgba(0,0,0,.25)}
+		.fod-tbl tr.r-first > td{border-top:2px solid #8fa9c4}
+		.fod-tbl .g-start{border-left:2px solid #8fa9c4}
 		.fod-tbl thead .c-stage,.fod-tbl thead .c-status{z-index:25}
-		.fod-tbl .c-num{min-width:36px;font-variant-numeric:tabular-nums;cursor:pointer}
+		.fod-tbl .c-num{min-width:44px;font-variant-numeric:tabular-nums;cursor:pointer}
 		.fod-tbl .c-num:hover{filter:brightness(0.88)}
 		.fod-tbl .c-tot{font-weight:700;background:#BDD7EE!important;color:#1F497D!important}
 		.fod-tbl .r-total .c-stage,.fod-tbl .r-total .c-status{background:#BDD7EE!important;font-weight:700;color:#1F497D!important}
@@ -187,12 +80,15 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 		.fod-ms-opt input{margin:2px 0 0;flex:none}
 		.fod-ms-opt span{overflow-wrap:anywhere}
 		.fod-ms-empty{padding:10px;font-size:12px;color:#9ca3af;text-align:center}
-		.ss-wrap{padding:18px 20px 28px}
-		.ss-title{font-size:13px;font-weight:700;color:#1e3a5f;margin-bottom:10px;padding-bottom:5px;border-bottom:2px solid #1e3a5f}
-		.ss-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
-		.ss-card{background:#fff;border:1px solid #e5e7eb;border-radius:7px;padding:12px 14px;text-align:center;box-shadow:0 1px 2px rgba(0,0,0,.05);transition:box-shadow .15s,transform .1s;display:flex;flex-direction:column;justify-content:center;min-height:64px}
-		.ss-card:hover{box-shadow:0 3px 10px rgba(0,0,0,.15);transform:translateY(-1px)}
-		.ss-card .n{font-size:26px;font-weight:700;line-height:1.2}.ss-card .l{font-size:11px;color:#6b7280;font-weight:500;line-height:1.3;margin-top:2px}
+		.ss-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}
+		.ss-card{position:relative;background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:12px 14px 10px;text-align:left;transition:border-color .15s,transform .1s;display:flex;flex-direction:column;justify-content:space-between;min-height:88px}
+		.ss-card:hover{border-color:#1A3550;transform:translateY(-1px)}
+		.ss-card .l{font-size:11.5px;color:#475569;font-weight:600;line-height:1.3;padding-right:16px;min-height:30px}
+		.ss-card .n{font-size:24px;font-weight:700;line-height:1.15;color:#1A3550;font-variant-numeric:tabular-nums;margin-top:6px}
+		.ss-card .p{font-size:11px;color:#6b7280;font-variant-numeric:tabular-nums;margin-top:2px}
+		.ss-card .i{position:absolute;top:8px;right:9px;font-size:12px;color:#9ca3af;cursor:help;line-height:1}
+		.ss-card.ss-all{background:#1A3550;border-color:#1A3550}
+		.ss-card.ss-all .l,.ss-card.ss-all .p,.ss-card.ss-all .i{color:#c7d7ea}.ss-card.ss-all .n{color:#fff}
 		.fod-recs-dialog{padding:0!important}
 		.fod-recs-dialog .modal-dialog{max-width:95vw!important;width:95vw!important;height:92vh!important;margin:4vh auto!important}
 		.fod-recs-dialog .modal-content{height:92vh!important;border-radius:8px!important;display:flex;flex-direction:column}
@@ -218,11 +114,20 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 			<span class="fod-dt" id="f-dt"></span>
 		</div>
 	</div>
-	<div class="ss-wrap" id="ss-wrap" style="display:none">
-		<div class="ss-title">Application Status Summary</div>
-		<div class="ss-grid" id="ss-grid"></div>
+	<div class="fod-sec">
+		<div class="fod-sec-h">
+			<span class="fod-sec-t">Stage-wise Summary by State</span>
+			<span class="fod-sec-s">RP / ST / HL / LH = Resource Person / School Teacher / Health / Livelihood · click a number to see the candidates</span>
+		</div>
+		<div class="fod-wrap" id="f-wrap"><div class="fod-load">Loading…</div></div>
 	</div>
-	<div class="fod-wrap" id="f-wrap"><div class="fod-load">Loading…</div></div>`);
+	<div class="fod-sec" id="ss-wrap" style="display:none">
+		<div class="fod-sec-h">
+			<span class="fod-sec-t">Application Status Summary</span>
+			<span class="fod-sec-s" id="ss-sub"></span>
+		</div>
+		<div class="ss-grid" id="ss-grid"></div>
+	</div>`);
 
 	// Escapes text for both HTML content and (double-quoted) attribute
 	// contexts — option values come straight from DB fields (district,
@@ -373,34 +278,27 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 
 	const MS_IDS = ['f-state', 'f-district', 'f-source', 'f-role', 'f-department', 'f-location'];
 	const _msWidgets = {};
+	let _msTimer = null;
 	MS_IDS.forEach(function (id) {
 		_msWidgets[id] = makeMultiselect($(wrapper).find('#' + id), function () {
-			var filtered = getFilteredRecs();
-			var res = aggregate(filtered);
-			_states = res.states; _data = res.data;
-			renderTable();
-			renderSummary(filtered);
+			clearTimeout(_msTimer);
+			_msTimer = setTimeout(function () { loadData(false); }, 300);
 		});
 	});
 	function msVal(id) { return _msWidgets[id].val(); }
 
 	// ── Event handlers ────────────────────────────────────────────────────
 	// Bound once here (not inside renderSummary, which re-runs on every
-	// filter change) — always reads _ssSrcRecs fresh at click time instead
-	// of a value captured by whichever render happened to bind last.
+	// filter change). Rows are fetched from the server on click.
 	$(wrapper).find('#ss-grid').on('click', '.ss-card', function () {
-		var status = $(this).data('status');
-		var matched = status
-			? _ssSrcRecs.filter(function (r) { return (r.application_status || 'Unknown') === status; })
-			: _ssSrcRecs;
-		if (!matched.length) { frappe.msgprint('No records found.'); return; }
-		showRecordsDialog(status || 'Overall', matched, ALL_HEADERS, fullRow);
+		var status = $(this).attr('data-status') || '';
+		openRecords(status || 'Overall', { status: status });
 	});
-	$(wrapper).find('#f-apply').on('click', loadData);
+	$(wrapper).find('#f-apply').on('click', function () { loadData(true); });
 	$(wrapper).find('#f-clear').on('click', function () {
 		$(wrapper).find('#f-from,#f-to').val('');
 		MS_IDS.forEach(function (id) { _msWidgets[id].clear(); });
-		loadData();
+		loadData(true);
 	});
 	$(wrapper).find('#f-xl').on('click', function () {
 		const $btn = $(this);
@@ -429,141 +327,79 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 		window.location.href = url;
 	});
 
-	// get_list or_filters that over-fetch every record whose applied date
-	// could fall in the From..To range; loadData() keeps the exact ones.
-	function buildOrFilters() {
-		const from = $(wrapper).find('#f-from').val();
-		const to = $(wrapper).find('#f-to').val();
-		if (!from && !to) return [];
-		function rng(field, isDt) {
-			var a = from ? from + (isDt ? ' 00:00:00' : '') : null, b = to ? to + (isDt ? ' 23:59:59' : '') : null;
-			if (a && b) return [field, 'between', [a, b]];
-			return a ? [field, '>=', a] : [field, '<=', b];
-		}
-		return [rng('date_of_applied', false), rng('application_date', true), rng('creation', true)];
-	}
-
-	function getFilteredRecs() {
-		var selState = msVal('f-state');
-		var selDist  = msVal('f-district');
-		var selSrc   = msVal('f-source');
-		var selRole  = msVal('f-role');
-		var selDept  = msVal('f-department');
-		var selLoc   = msVal('f-location');
-		return _allRecs.filter(function (r) {
-			if (selState.length && selState.indexOf(getRecState(r)) === -1) return false;
-			if (selDist.length && selDist.indexOf((r.native_district || '').trim()) === -1) return false;
-			if (selSrc.length && selSrc.indexOf((r.opportunity || '').trim()) === -1) return false;
-			if (selRole.length && selRole.indexOf((r.role || '').trim()) === -1) return false;
-			if (selDept.length && selDept.indexOf((r.department || '').trim()) === -1) return false;
-			if (selLoc.length && selLoc.indexOf((r.location || '').trim()) === -1) return false;
-			return true;
+	// Current filters as server arguments (multiselects as JSON arrays).
+	function filterArgs() {
+		var args = {
+			from_date: $(wrapper).find('#f-from').val() || '',
+			to_date: $(wrapper).find('#f-to').val() || ''
+		};
+		var paramName = { 'f-state': 'state', 'f-district': 'district', 'f-source': 'source', 'f-role': 'role', 'f-department': 'department', 'f-location': 'location' };
+		MS_IDS.forEach(function (id) {
+			var vals = msVal(id);
+			if (vals.length) args[paramName[id]] = JSON.stringify(vals);
 		});
+		return args;
 	}
 
 	// ── Load ──────────────────────────────────────────────────────────────
-	function loadData() {
-		if (!_meta) {
+	// withOptions: refresh the filter drop-downs too (page load / Apply /
+	// Clear). A drop-down change only redraws the numbers.
+	function loadData(withOptions) {
+		var seq = ++_reqSeq;
+		if (withOptions !== false) {
 			$(wrapper).find('#f-wrap').html('<div class="fod-load">Loading dashboard…</div>');
-			frappe.call({
-				method: 'ms_calendar.api.reports.get_report_meta',
-				args: { with_pipeline: 1 },
-				callback: function (r) {
-					_meta = r.message;
-					STAGES = _meta.stages;
-					loadData();
-				},
-				error: function () {
-					$(wrapper).find('#f-wrap').html('<div class="fod-load">Failed to load. Please refresh.</div>');
-				}
-			});
-			return;
+			$(wrapper).find('#ss-wrap').hide();
+		} else {
+			$(wrapper).find('#f-wrap, #ss-grid').css('opacity', 0.5);
 		}
-		$(wrapper).find('#f-wrap').html('<div class="fod-load">Loading dashboard…</div>');
-		$(wrapper).find('#ss-wrap').hide();
 		$(wrapper).find('#f-dt').text('Date of Report: ' + frappe.datetime.now_date());
 		frappe.call({
-			method: 'frappe.client.get_list',
-			args: {
-				doctype: 'Field Registration Form',
-				fields: ['name', 'full_name_aadhaar', 'application_status', 'role', 'department',
-					'location', 'job_title', 'worklocation', 'native_state', 'native_district', 'opportunity',
-					'email_address', 'phone_number', 'alternate_no', 'gender', 'dob', 'age',
-					'highest_education', 'teaching_degrees', 'teaching_year', 'teachingexp_month',
-					'health_expyear', 'health_expmonth', 'languages_known', 'written_subject',
-					'test_location', 'apf_associated', 'former_employee',
-					'reasons_for_shortlist', 'reasons_for_reject', 'hold_reason', 'blocklist_reason',
-					'date_of_applied', 'application_date', 'creation'],
-				filters: [['docstatus', '!=', '2']],
-				or_filters: buildOrFilters(),
-				limit_page_length: 0,
-				order_by: 'creation asc'
-			},
+			method: 'ms_calendar.api.ms_field.get_field_overall_data',
+			args: filterArgs(),
 			callback: function (r) {
-				var from = $(wrapper).find('#f-from').val(), to = $(wrapper).find('#f-to').val();
-				_allRecs = (r.message || []).filter(function (rec) {
-					var d = appliedOf(rec);
-					return (!from || d >= from) && (!to || d <= to);
-				});
-				// Populate dropdowns
-				var stSet = {}, diSet = {}, srcSet = {}, roleSet = {}, deptSet = {}, locSet = {};
-				_allRecs.forEach(function (rec) {
-					var st = getRecState(rec);
-					if (st) stSet[st] = true;
-					if (rec.native_district) diSet[rec.native_district.trim()] = true;
-					if (rec.opportunity) srcSet[rec.opportunity.trim()] = true;
-					if (rec.role) roleSet[rec.role.trim()] = true;
-					if (rec.department) deptSet[rec.department.trim()] = true;
-					if (rec.location) locSet[rec.location.trim()] = true;
-				});
-				_msWidgets['f-state'].setOptions(Object.keys(stSet).sort());
-				_msWidgets['f-district'].setOptions(Object.keys(diSet).sort());
-				_msWidgets['f-source'].setOptions(Object.keys(srcSet).sort());
-				_msWidgets['f-role'].setOptions(Object.keys(roleSet).sort());
-				_msWidgets['f-department'].setOptions(Object.keys(deptSet).sort());
-				_msWidgets['f-location'].setOptions(Object.keys(locSet).sort());
-
-				var res = aggregate(_allRecs);
-				_states = res.states; _data = res.data;
+				if (seq !== _reqSeq) return;
+				$(wrapper).find('#f-wrap, #ss-grid').css('opacity', '');
+				var m = r.message || {};
+				STAGES = m.stages || [];
+				_states = m.states || [];
+				_data = m.data || {};
+				_summary = m.summary || [];
+				_total = m.total || 0;
+				if (withOptions !== false) {
+					var o = m.options || {};
+					_msWidgets['f-state'].setOptions(o.state || []);
+					_msWidgets['f-district'].setOptions(o.district || []);
+					_msWidgets['f-source'].setOptions(o.source || []);
+					_msWidgets['f-role'].setOptions(o.role || []);
+					_msWidgets['f-department'].setOptions(o.department || []);
+					_msWidgets['f-location'].setOptions(o.location || []);
+				}
 				renderTable();
-				renderSummary(_allRecs);
+				renderSummary();
 			},
 			error: function () {
+				if (seq !== _reqSeq) return;
+				$(wrapper).find('#f-wrap, #ss-grid').css('opacity', '');
 				$(wrapper).find('#f-wrap').html('<div class="fod-load">Failed to load. Please refresh.</div>');
 			}
 		});
 	}
 
-	// ── Aggregate ─────────────────────────────────────────────────────────
-	function aggregate(records) {
-		const april1 = fyStart();
-		const stSet = new Set();
-		const data = {}, summ = {};
-
-		function inc(e, c, k) {
-			if (!data[e]) data[e] = {};
-			if (!data[e][c]) data[e][c] = {};
-			data[e][c][k] = (data[e][c][k] || 0) + 1;
-		}
-
-		records.forEach(function (r) {
-			const state = getRecState(r) || 'Unknown';
-			const col = getCol(r);
-			if (!col) return;
-			stSet.add(state);
-
-			const applied = appliedOf(r);
-			const sk = pipelineKey(r);
-			summ[r.application_status || 'Unknown'] = (summ[r.application_status || 'Unknown'] || 0) + 1;
-
-			[state, 'Grand Total'].forEach(function (e) {
-				inc(e, col, 'total');
-				applied < april1 ? inc(e, col, 'carried_forward') : inc(e, col, 'received_this_year');
-				inc(e, col, sk);
-			});
+	// Candidate rows behind one number (cell or status card), from the server.
+	function openRecords(title, extra) {
+		var args = Object.assign(filterArgs(), extra);
+		frappe.call({
+			method: 'ms_calendar.api.ms_field.get_field_overall_records',
+			args: args,
+			freeze: true,
+			freeze_message: __('Loading candidates…'),
+			callback: function (r) {
+				var m = r.message || {};
+				var rows = m.rows || [];
+				if (!rows.length) { frappe.msgprint('No records found.'); return; }
+				showRecordsDialog(title, rows, m.headers || [], function (row) { return row; });
+			}
 		});
-
-		return { states: Array.from(stSet).sort(), data, statusSummary: summ };
 	}
 
 	function cnt(s, c, k) { return ((_data[s] || {})[c] || {})[k] || 0; }
@@ -581,15 +417,15 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 			const isG = gi === groups.length - 1;
 			const bg = isG ? GRAND : (gi % 2 === 0 ? COL_A : COL_B);
 			const fg = isG ? '#fff' : '#1e293b';
-			h += `<th colspan="${SUB_COLS.length}" style="background:${bg};color:${fg}">${g}</th>`;
+			h += `<th class="g-start" colspan="${SUB_COLS.length}" style="background:${bg};color:${fg}">${g}</th>`;
 		});
 		h += '</tr><tr>';
 		groups.forEach(function (_, gi) {
 			const isG = gi === groups.length - 1;
 			const bg = isG ? GRAND : (gi % 2 === 0 ? COL_A : COL_B);
 			const fg = isG ? '#fff' : '#374151';
-			SUB_COLS.forEach(function (sc) {
-				h += `<th class="c-num" style="background:${bg};color:${fg};${sc === 'Total' ? 'font-weight:700' : ''};">${sc}</th>`;
+			SUB_COLS.forEach(function (sc, si) {
+				h += `<th class="c-num${si === 0 ? ' g-start' : ''}" style="background:${bg};color:${fg};${sc === 'Total' ? 'font-weight:700' : ''};">${sc}</th>`;
 			});
 		});
 		h += '</tr></thead><tbody>';
@@ -599,7 +435,8 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 				const isTot = row.total;
 				const rbg = isTot ? '#BDD7EE' : '#ffffff';
 				const rfg = '#1F497D';
-				h += `<tr${isTot ? ' class="r-total"' : ''}>`;
+				var trCls = (isTot ? 'r-total ' : '') + (ri === 0 ? 'r-first' : '');
+				h += `<tr${trCls ? ' class="' + trCls.trim() + '"' : ''}>`;
 				if (ri === 0) {
 					h += `<td class="c-stage" rowspan="${st.rows.length}" style="background:#ffffff;color:#1F497D">${st.stage}</td>`;
 				}
@@ -610,10 +447,10 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 					const nbg = isG ? '#1F497D' : rbg;
 					const nfg = isG ? '#fff' : rfg;
 
-					DATA_COLS.forEach(function (col) {
+					DATA_COLS.forEach(function (col, ci) {
 						const v = cnt(g, col, row.key);
 						const attr = 'data-state="' + g + '" data-col="' + col + '" data-rowkey="' + row.key + '"';
-						h += `<td class="c-num fod-cell" ${attr} style="background:${nbg};color:${nfg}">${v || ''}</td>`;
+						h += `<td class="c-num fod-cell${ci === 0 ? ' g-start' : ''}" ${attr} style="background:${nbg};color:${nfg}">${v || ''}</td>`;
 					});
 					const t = stTot(g, row.key);
 					const tbg = isG ? '#1F497D' : '#BDD7EE';
@@ -629,6 +466,8 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 		// not a fixed 32px (the gap let body rows show through when scrolled).
 		var $hr = $(wrapper).find('#f-wrap thead tr');
 		$hr.eq(1).children('th').css('top', $hr.eq(0).outerHeight() + 'px');
+		var stageW = $(wrapper).find('#f-wrap thead .c-stage').outerWidth();
+		if (stageW) $(wrapper).find('#f-wrap .c-status').css('left', stageW + 'px');
 
 		// Click handler on number cells
 		$(wrapper).find('#f-wrap').off('click.fodCell').on('click.fodCell', '.fod-cell', function () {
@@ -637,64 +476,46 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 			var rowkey = $(this).data('rowkey');
 			if (!$(this).text().trim()) return;
 
-			var base = getFilteredRecs();
-			var april1 = fyStart();
-
-			var matched = base.filter(function (r) {
-				// state filter
-				if (state !== 'Grand Total') {
-					if (getRecState(r) !== state) return false;
-				}
-				// col filter
-				if (col !== 'Total') {
-					if (getCol(r) !== col) return false;
-				}
-				// rowkey filter
-				if (rowkey === 'total') return true;
-				if (rowkey === 'carried_forward') return appliedOf(r) < april1;
-				if (rowkey === 'received_this_year') return appliedOf(r) >= april1;
-				return pipelineKey(r) === rowkey;
-			});
-
-			if (!matched.length) { frappe.msgprint('No records found.'); return; }
-
 			var title = (state === 'Grand Total' ? 'All States' : state)
-				+ ' | ' + col + ' | ' + rowkey.replace(/_/g, ' ');
-
-			showRecordsDialog(title, matched, ALL_HEADERS, fullRow);
+				+ ' | ' + col + ' | ' + $(this).closest('tr').find('.c-status').text().trim();
+			openRecords(title, { cell_state: state, cell_col: col, rowkey: rowkey });
 		});
 	}
 
 	// ── Application Status summary cards ──────────────────────────────────
-	function renderSummary(recs) {
-		var srcRecs = recs || _allRecs;
-		_ssSrcRecs = srcRecs;
-		var summ = {};
-		srcRecs.forEach(function (r) {
-			var k = r.application_status || 'Unknown';
-			summ[k] = (summ[k] || 0) + 1;
-		});
-		const entries = Object.entries(summ).sort(function (a, b) { return b[1] - a[1]; });
+	function renderSummary() {
+		// Server sends [status, count] already in stage order (Application
+		// Status drop-down: each round Scheduled, Select, Reject; unknown
+		// statuses last, biggest first).
+		const entries = _summary;
 		if (!entries.length) return;
-		const overallTotal = entries.reduce(function (sum, e) { return sum + e[1]; }, 0);
-		const palette = ['#1F497D', '#2c7db8'];
+		const overallTotal = _total;
+
 		// Overall card first — every status card below is a slice of this
 		// same total (current filters applied), so it's the one number that
 		// lets you sanity-check the rest at a glance. data-status="" (empty)
 		// means "no status filter" for the click handler below, same
 		// convention the Overall card's total already uses.
-		let html = `<div class="ss-card" data-status="" style="background:#1e3a5f;border-color:#1e3a5f;cursor:pointer;">
-			<div class="n" style="color:#fff">${overallTotal}</div>
-			<div class="l" style="color:#c7d7ea;font-weight:700;">Overall</div></div>`;
-		entries.forEach(function (e, i) {
-			html += `<div class="ss-card" data-status="${e[0].replace(/"/g, '&quot;')}" style="cursor:pointer;">
-				<div class="n" style="color:${palette[i%palette.length]}">${e[1]}</div><div class="l">${e[0]}</div></div>`;
+		function fmt(n) { return Number(n).toLocaleString('en-IN'); }
+		let html = `<div class="ss-card ss-all" data-status="" style="cursor:pointer;">
+			<span class="i" title="All candidates matching the filters above. Click to see the list.">&#9432;</span>
+			<div class="l">Overall</div>
+			<div class="n">${fmt(overallTotal)}</div>
+			<div class="p">100% of candidates</div></div>`;
+		entries.forEach(function (e) {
+			var st = escHtml(e[0]);
+			var pct = overallTotal ? (e[1] * 100 / overallTotal) : 0;
+			html += `<div class="ss-card" data-status="${st}" style="cursor:pointer;">
+				<span class="i" title="Candidates whose Application Status is &quot;${st}&quot; (filters above applied). Click to see the list.">&#9432;</span>
+				<div class="l">${st}</div>
+				<div class="n">${fmt(e[1])}</div>
+				<div class="p">${pct < 0.1 && e[1] ? '&lt;0.1' : pct.toFixed(1)}% of total</div></div>`;
 		});
 		$(wrapper).find('#ss-grid').html(html);
+		$(wrapper).find('#ss-sub').text(entries.length + ' statuses · in stage order · click a card to see the candidates');
 		$(wrapper).find('#ss-wrap').show();
 		// Click handling for these cards is bound once, outside this
-		// function (see the "Event handlers" section near the top) — it
-		// reads _ssSrcRecs (set just above) fresh at click time.
+		// function (see the "Event handlers" section near the top).
 	}
 
 	// ── Records dialog: CSV + Print/PDF + open in Frappe ─────────────────
@@ -720,9 +541,10 @@ frappe.pages['field-over-all-dashb'].on_page_load = function (wrapper) {
 
 		var rows = records.map(function (r) {
 			var vals = rowFn(r);
+			var id = vals[0];
 			var formUrl = frappe.utils.get_url_to_form
-				? frappe.utils.get_url_to_form('Field Registration Form', r.name)
-				: '/app/field-registration-form/' + encodeURIComponent(r.name);
+				? frappe.utils.get_url_to_form('Field Registration Form', id)
+				: '/app/field-registration-form/' + encodeURIComponent(id);
 			return '<tr>' + vals.map(function (v, i) {
 				return i === 0
 					? '<td style="padding:4px 8px;white-space:nowrap;"><a href="' + formUrl + '" target="_blank" style="color:#1F497D;font-weight:600;">' + (v || '') + '</a></td>'
