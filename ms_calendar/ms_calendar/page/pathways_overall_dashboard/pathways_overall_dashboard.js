@@ -5696,7 +5696,7 @@ const POD_INS_API = 'ms_calendar.ms_calendar.page.pathways_overall_dashboard.ins
 // Shipped with the app (public/js/lib) and loaded only when a download is clicked.
 const POD_INS_LIBS = {
 	pdf: { src: '/assets/ms_calendar/js/lib/jspdf.umd.min.js', ready: () => window.jspdf && window.jspdf.jsPDF },
-	ppt: { src: '/assets/ms_calendar/js/lib/pptxgen.bundle.js', ready: () => window.PptxGenJS }
+	ppt: { src: '/assets/ms_calendar/js/lib/pptxgen.min.js', ready: () => window.PptxGenJS }
 };
 const POD_INS_PRESETS = [
 	['today', __('Today')], ['yesterday', __('Yesterday')], ['last7', __('Last 7 days')],
