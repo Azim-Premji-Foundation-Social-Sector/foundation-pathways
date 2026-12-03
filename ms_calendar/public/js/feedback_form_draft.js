@@ -30,6 +30,11 @@
 //   picker their name reads "Submitted ✓" and can't be picked. The whole
 //   link closes when every member has submitted or a Consolidated feedback
 //   is in. A Save (draft) never closes the link.
+// - Field invites also carry "Update your feedback" (same link +
+//   ?apf_update=1), and the "already submitted" card has the same button:
+//   the member's OWN submission opens read-only with one "Updated feedback"
+//   box (feedback_update.self_update_link → the ?update_feedback view
+//   below). Not proven yet → their name + a 6-digit email code first.
 //
 // Keep FEEDBACK_DOCTYPES in sync with ms_field.FIELD_FEEDBACK_ROUND_MAP
 // (plus Calibration Process, the ARP calibration link in ms_field),
@@ -66,6 +71,9 @@
 		"Final Round Feedback Form",
 		"Final Feedback Field Enabler",
 	];
+	// Field feedback forms: these have the self-service "Update your
+	// feedback" (api/feedback_update.py FIELD_FEEDBACK_ROUND_MAP).
+	const FIELD_UPDATE_DOCTYPES = FEEDBACK_DOCTYPES.slice(FEEDBACK_DOCTYPES.indexOf("Recruiter Feedback Form"));
 	// Filled from the link / by the form's own script, never from a draft.
 	const NEVER_RESTORE = ["applicant_id", "applicant_name", "date_time", "application_status", "department", "role",
 		// Enablers / Finance Fellowship forms fill these from the schedule.
@@ -427,7 +435,11 @@
 				border-radius:6px;padding:16px 18px;margin:8px 0 16px;">
 				<div style="font-weight:600;font-size:15px;margin-bottom:6px;">${__("Feedback already submitted")}</div>
 				<div class="text-muted" style="font-size:13px;">${frappe.utils.escape_html(text)}</div>
+				${can_self_update() ? `<div style="margin-top:12px;"><button type="button" class="btn btn-sm btn-default apf-self-update">
+					${__("Update your feedback")}</button>
+					<span class="text-muted small" style="margin-left:6px;">${__("Your answers stay as submitted; you add an update.")}</span></div>` : ""}
 			</div>`);
+		$card.find(".apf-self-update").on("click", () => self_update());
 		$(".web-form-wrapper").first().before($card);
 	}
 
@@ -1230,11 +1242,161 @@
 		});
 	}
 
+	// ── "Update your feedback" from the invite (?apf_update=1) ─────────────
+	// Finds the member's OWN submission for this interview
+	// (feedback_update.self_update_link) and opens the ?update_feedback view
+	// above. Who they are must be proven: site login, Microsoft sign-in or
+	// the email code (same identity cookie as the first Submit).
+	function can_self_update() {
+		return !!(wf && FIELD_UPDATE_DOCTYPES.includes(wf.doc_type) && link_id());
+	}
+
+	function self_update_people() {
+		const panel = panel_list();
+		if (panel.length) return panel;
+		const p = panelist();
+		return p && p.email ? [{ email: p.email, name: p.name || "" }] : [];
+	}
+
+	function self_card(html, color) {
+		$(".apf-self-card").remove();
+		const $card = $(`<div class="apf-self-card" style="border:1px solid var(--border-color,#d1d5db);
+			border-left:4px solid ${color || "#1d4ed8"};border-radius:6px;padding:16px 18px;margin:8px 0 16px;">${html}</div>`);
+		$(".web-form-wrapper").first().before($card);
+		return $card;
+	}
+
+	function form_url_without_update() {
+		const q = new URLSearchParams(window.location.search);
+		q.delete("apf_update");
+		return window.location.pathname + "?" + q.toString();
+	}
+
+	function self_update() {
+		wf = wf || frappe.web_form;
+		const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+		ready = false;
+		$(".apf-panel-pick, .apf-draft-note, .apf-panel-who, .apf-feedback-closed").remove();
+		$(".web-form-wrapper, .web-form-footer").hide();
+		$(".indicator-pill").addClass("hide");
+		self_card(`<span class="text-muted">${__("Finding your submitted feedback…")}</span>`);
+		frappe.call({
+			method: UPDATE_API + "self_update_link",
+			args: { doctype: wf.doc_type, link_id: link_id() },
+			callback: (r) => {
+				const m = r.message || {};
+				if (m.status === "ok") {
+					const q = new URLSearchParams(m.params);
+					window.location.href = window.location.pathname + "?" + q.toString();
+				} else if (m.status === "none") {
+					const $c = self_card(`<b>${__("No submitted feedback found")}</b>
+						<div class="text-muted" style="font-size:13px;margin-top:4px;">${__("{0} has not submitted feedback for this interview yet.", [esc(m.me)])}</div>
+						<div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
+							<a class="btn btn-sm btn-primary" href="${esc(form_url_without_update())}">${__("Open the feedback form")}</a>
+							<button type="button" class="btn btn-sm btn-default apf-self-other">${__("Not you? Confirm your email")}</button></div>`, "#b45309");
+					$c.find(".apf-self-other").on("click", () => {
+						frappe.call({ method: "ms_calendar.api.feedback_status.forget_feedback_identity" }).always(() => self_verify());
+					});
+				} else {
+					self_verify();
+				}
+			},
+		}).fail(() => {
+			self_card(`<b>${__("Update is not available for this link.")}</b>
+				<div class="text-muted" style="font-size:13px;margin-top:4px;">${__("Please ask the recruitment team to send an update link.")}</div>`, "#b91c1c");
+		});
+	}
+
+	// Pick your name → a 6-digit code to that email → then self_update again.
+	function self_verify() {
+		const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+		const people = self_update_people();
+		let email = people.length === 1 ? people[0].email.trim().toLowerCase() : "";
+		const $c = self_card(`
+			<div style="font-weight:600;font-size:15px;margin-bottom:6px;">${__("Update your feedback")}</div>
+			<div class="text-muted" style="font-size:13px;margin-bottom:10px;">${__("First confirm it is you: we email you a 6-digit code.")}</div>
+			${people.length > 1 ? `<div style="font-weight:600;font-size:13px;margin-bottom:6px;">${__("Who are you?")}</div>
+				<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;">${people
+					.map((p, i) => `<button type="button" class="btn btn-sm btn-default apf-sv-who" data-i="${i}">${esc(p.name || p.email)}</button>`)
+					.join("")}</div>` : ""}
+			<div class="apf-sv-to small" style="margin-bottom:8px;${email ? "" : "display:none;"}">${__("Code goes to")} <b class="apf-sv-addr">${esc(email)}</b></div>
+			<button type="button" class="btn btn-sm btn-primary apf-sv-send" style="${email ? "" : "display:none;"}">${__("Send code")}</button>
+			<div class="apf-sv-row" style="display:none;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+				<input type="text" class="form-control apf-sv-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
+					placeholder="${__("6-digit code")}" style="max-width:160px;">
+				<button type="button" class="btn btn-sm btn-primary apf-sv-verify">${__("Verify")}</button>
+				<a href="#" class="small apf-sv-send-again">${__("Send again")}</a>
+			</div>
+			<div class="apf-sv-msg small" style="margin-top:8px;min-height:18px;"></div>`);
+		if (!people.length) {
+			$c.find(".text-muted").first().text(__("This link has no panel members. Please ask the recruitment team for an update link."));
+			return;
+		}
+		const msg = (t, bad) => $c.find(".apf-sv-msg").text(t || "").css("color", bad ? "#b91c1c" : "#15803d");
+		$c.find(".apf-sv-who").on("click", function () {
+			email = (people[+this.getAttribute("data-i")].email || "").trim().toLowerCase();
+			$c.find(".apf-sv-who").removeClass("btn-dark").addClass("btn-default");
+			$(this).removeClass("btn-default").addClass("btn-dark");
+			$c.find(".apf-sv-addr").text(email);
+			$c.find(".apf-sv-to, .apf-sv-send").show();
+			$c.find(".apf-sv-row").hide();
+			msg("");
+		});
+		const send = () => {
+			if (!email) return;
+			msg(__("Sending…"));
+			frappe.call({
+				method: "ms_calendar.api.feedback_status.send_feedback_otp",
+				args: { doctype: wf.doc_type, link_id: link_id(), email },
+				callback: (r) => {
+					const m = r.message || {};
+					msg(m.message || "", !m.ok);
+					if (m.ok) {
+						$c.find(".apf-sv-send").hide();
+						$c.find(".apf-sv-row").css("display", "flex");
+						$c.find(".apf-sv-code").val("").trigger("focus");
+					}
+				},
+			}).fail(() => msg(__("The code could not be sent. Please try again."), true));
+		};
+		const verify = () => {
+			const code = ($c.find(".apf-sv-code").val() || "").replace(/\D/g, "");
+			if (code.length !== 6) return msg(__("Enter the 6-digit code from the email."), true);
+			msg(__("Checking…"));
+			frappe.call({
+				method: "ms_calendar.api.feedback_status.verify_feedback_otp",
+				args: { email, code },
+				callback: (r) => {
+					const m = r.message || {};
+					if (!m.ok) return msg(m.message || __("Wrong code."), true);
+					self_update();
+				},
+			}).fail(() => msg(__("Could not check the code. Please try again."), true));
+		};
+		$c.find(".apf-sv-send").on("click", send);
+		$c.find(".apf-sv-send-again").on("click", (e) => {
+			e.preventDefault();
+			send();
+		});
+		$c.find(".apf-sv-verify").on("click", verify);
+		$c.find(".apf-sv-code").on("keydown", (e) => {
+			if (e.key === "Enter") {
+				e.preventDefault();
+				verify();
+			}
+		});
+	}
+
 	function wait_for_form(tries) {
 		const f = frappe.web_form;
 		if (f && f.fields_dict && f.doc_type) {
 			if (FEEDBACK_DOCTYPES.includes(f.doc_type) && params.get("update_feedback")) {
 				update_mode();
+				return;
+			}
+			if (FIELD_UPDATE_DOCTYPES.includes(f.doc_type) && f.is_new && params.get("apf_update")) {
+				wf = f;
+				self_update();
 				return;
 			}
 			// Only a new response on one of the feedback forms — not list/view pages.

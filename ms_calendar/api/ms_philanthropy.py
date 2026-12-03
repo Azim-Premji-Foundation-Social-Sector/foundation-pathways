@@ -2633,6 +2633,10 @@ def send_feedback_submitted_email(feedback_doc):
     on the schedule's timeline, and the reply's In-Reply-To header points
     at the first email — that's what keeps them in one thread.
     """
+    # 2026-12-03: the user asked to stop this panel email in every unit
+    # (one email to the whole panel each time someone submits feedback).
+    # Pending-feedback reminders still go to those who haven't submitted.
+    return
     from frappe.core.doctype.communication.email import _make as make_communication
 
     schedule = _find_schedule_for_feedback(feedback_doc)
