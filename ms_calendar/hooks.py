@@ -455,6 +455,11 @@ doc_events = {
         "validate": "ms_calendar.api.ms_field.set_field_interview_round",
         "after_insert": "ms_calendar.api.ms_field.move_field_status_to_scheduled",
     },
+    # Candidate submits the common Self Declaration → PDF in that unit's
+    # "Self Declaration Attach" field (sent with the Final Round invite).
+    "Foundation Self Declaration Form": {
+        "on_update": "ms_calendar.api.self_declaration.on_self_declaration_saved",
+    },
     "Phil Registration Form": {
         "validate": [
             "ms_calendar.api.ms_field.check_registration_duplicate_on_save",
@@ -688,7 +693,9 @@ fixtures = [
 # ------------------
 
 # include js, css files in header of desk.html
-# app_include_css = "/assets/ms_calendar/css/ms_calendar.css"
+# Desktop page (/desk) background picture; touches only body.desktop-page.
+# Manual "?v=" cache-buster like frf_list.js: bump it when the file changes.
+app_include_css = ["/assets/ms_calendar/css/desktop_background.css?v=1"]
 # app_include_js = "/assets/ms_calendar/js/ms_calendar.js"
 
 # include js, css files in header of web template
@@ -778,7 +785,7 @@ app_include_js = [
 # feedback web forms are custom records on the site.
 # Manual "?v=" cache-buster like frf_list.js: bump it when the file changes.
 web_include_js = [
-    "/assets/ms_calendar/js/feedback_form_draft.js?v=21",
+    "/assets/ms_calendar/js/feedback_form_draft.js?v=22",
 ]
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
@@ -844,6 +851,9 @@ after_migrate = [
     # Read-only "Updated Feedback" field on every Field feedback form (filled
     # through the dashboard's "Update feedback" link) — idempotent.
     "ms_calendar.api.feedback_update.ensure_feedback_update_fields",
+    # "Self Declaration Attach" field on the Phil / Health / Scholarship
+    # registration forms (+ same label on Field's / Enablers') — idempotent.
+    "ms_calendar.api.self_declaration.ensure_self_declaration_fields",
 ]
 
 # before_install = "ms_calendar.install.before_install"

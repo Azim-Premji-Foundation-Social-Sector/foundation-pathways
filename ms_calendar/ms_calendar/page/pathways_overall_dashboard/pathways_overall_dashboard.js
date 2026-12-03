@@ -23,6 +23,113 @@
 
 const POD_API = 'ms_calendar.ms_calendar.page.pathways_overall_dashboard.pathways_overall_dashboard.';
 const POD_HC_API = 'ms_calendar.ms_calendar.page.pathways_overall_dashboard.headcount.';
+
+// Voice command text → what to do (2026-12-01). Pure function: `units` = the unit names
+// this user can filter on. Returns {ok, tab, units, all_units, preset, fy, cmp_fy, refresh,
+// expand, excel, scroll, ask, help, close}; ok = false when nothing was recognised.
+function pod_voice_parse(text, units = []) {
+	const t = ' ' + String(text || '').toLowerCase()
+		.replace(/(\d)\s*(?:-|–|to|and|\/)\s*(\d)/g, '$1-$2')       // "2024 to 25" → "2024-25"
+		.replace(/[^a-z0-9\- ]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+	const has = (...w) => w.some(x => t.includes(' ' + x + ' ') || t.includes(' ' + x + 's '));
+	const out = { ok: false, tab: null, units: [], all_units: false, preset: null, fy: null, cmp_fy: null, refresh: false,
+		expand: null, excel: null, scroll: null, ask: null, help: false, close: false, card: null, list: false };
+
+	// "ask …" goes to Ask AI as it is (checked first: the question may contain tab or unit words).
+	const ask = t.match(/^ (?:please )?(?:ask|question)(?: ai| the ai)?(?: about)? (.+?) $/);
+	if (ask && !/^(ai|the ai)$/.test(ask[1])) { out.ask = ask[1]; out.ok = true; return out; }
+	if (has('ask ai', 'open ai', 'open ask ai', 'chat', 'ai chat')) { out.ask = ''; out.ok = true; return out; }
+	if (has('what can i say', 'voice help', 'voice commands', 'commands', 'help me', 'help')) { out.help = true; out.ok = true; return out; }
+	if (/^ (close|close it|close this|close popup|close the popup|close chat|cancel|band karo) $/.test(t)) { out.close = true; out.ok = true; return out; }
+	// A question ("how many…", "which unit…", "tell me…") goes to Ask AI even when it names a card or tab.
+	if (/^ (how|what|which|why|when|who|whom|whose|where|is|are|was|were|does|do|did|can|could|should|will|tell me|give me|explain|kitne|kitna|kaun|kya) /.test(t)
+		|| /\?\s*$/.test(String(text || ''))) { out.ask = String(text).trim(); out.ok = true; return out; }
+
+	// Financial years: "2024-25", "2024", "fy 24-25".
+	const fy_of = (s) => {
+		let m = s.match(/(20\d\d)(?:-(\d{2,4}))?/) || s.match(/\b(\d{2})-(\d{2})\b/);
+		if (!m) return null;
+		let y = +m[1];
+		if (y < 100) y += 2000;
+		return `${y}-${String(y + 1).slice(-2)}`;
+	};
+	const cmp = t.match(/ (?:compare|comparison|compared|vs|versus)(?: it)?(?: with| to| against)? (.*)$/);
+	if (cmp) {
+		out.cmp_fy = fy_of(cmp[1]) || (/(last|previous|pichle) year/.test(cmp[1]) || !cmp[1].trim() ? 'last' : null);
+		if (!out.cmp_fy && /(last|previous) year/.test(t)) out.cmp_fy = 'last';
+	}
+	const before = cmp ? t.slice(0, cmp.index + 1) : t;
+	if (/(financial year|fy|year|headcount|head count|plan)/.test(before)) {
+		const y = fy_of(before);
+		if (y) out.fy = y;
+	}
+
+	// Tabs (headcount before dashboard: "headcount dashboard" means Headcount).
+	const TABS = [
+		['headcount', ['headcount', 'head count', 'head counts', 'headcount plan', 'hc plan', 'hc', 'head-count', 'hedcount']],
+		['funnel', ['hiring funnel', 'funnel', 'funnels']],
+		['analytics', ['analytics', 'analytic', 'analysis', 'analytical']],
+		['timeline', ['timeline', 'time line', 'timelines']],
+		['guide', ['guide', 'user guide']],
+		['dash', ['dashboard', 'main dashboard', 'home', 'overview', 'main page', 'first page']]
+	];
+	for (const [k, words] of TABS) if (has(...words)) { out.tab = k; break; }
+
+	// Units: words of each unit name (minus "Azim Premji"), plus a few spoken names.
+	const SYN = { grants: ['philanthropy', 'grant'], enablers: ['enabler', 'finance fellowship'], 'azim premji university': ['university', 'apu'],
+		'azim premji scholarship': ['scholarship', 'scholarships'] };
+	if (has('all units', 'all unit', 'every unit', 'clear filter', 'clear filters', 'reset filter', 'reset filters', 'remove filter')) out.all_units = true;
+	else {
+		units.forEach(u => {
+			const key = String(u).toLowerCase();
+			const words = [key, key.replace(/^azim premji /, ''), ...(SYN[key] || [])].filter(Boolean);
+			if (has(...words)) out.units.push(u);
+		});
+		// "health field" — a department name, not two units: keep only Field when "health - field" is said as one.
+		if (out.units.length > 1 && /health field/.test(t)) out.units = out.units.filter(u => u.toLowerCase() !== 'health');
+	}
+
+	// Date presets (page filters).
+	const PRESETS = [['month', ['this month', 'current month']], ['last30', ['last 30 days', 'last thirty days', '30 days']],
+		['last90', ['last 90 days', 'last ninety days', '90 days', 'last 3 months', 'last three months']],
+		['year', ['this year', 'current year']], ['all', ['all time', 'all dates', 'all data', 'everything']]];
+	for (const [k, words] of PRESETS) if (has(...words)) { out.preset = k; break; }
+	if (out.preset === 'year' && (out.fy || out.cmp_fy || out.tab === 'headcount')) out.preset = null;   // "this year" in a headcount sentence
+
+	if (has('refresh', 'reload', 'update numbers', 'fresh numbers')) out.refresh = true;
+	if (has('collapse all', 'collapse', 'close all')) out.expand = 'collapse';
+	else if (has('expand all', 'expand', 'open all')) out.expand = 'expand';
+	if (has('excel', 'download', 'export', 'xl', 'spreadsheet')) {
+		out.excel = cmp || has('comparison', 'compare', 'last year') ? 'compare' : has('plan table', 'plan by unit', 'summary') ? 'plan' : 'applicants';
+		if (out.excel === 'compare') out.cmp_fy = null;
+	}
+	if (!out.excel && !out.cmp_fy && has('applicants by department')) { out.tab = 'headcount'; out.scroll = 'applicants'; }
+
+	// Dashboard top cards: "open total select", "show rejected", "in process", "offer process list"…
+	if (!out.scroll && !out.excel && !out.fy && !out.cmp_fy && out.tab !== 'headcount') {
+		const CARDS = [
+			['all', ['total applicants', 'total applicant', 'all applicants', 'total applications']],
+			['new', ['total new applicants', 'new applicants', 'new applicant', 'total new', 'new applications']],
+			['select', ['total select', 'total selected', 'total selection', 'selected', 'selects', 'select card', 'selection']],
+			['reject', ['total reject', 'total rejected', 'total rejection', 'rejected', 'rejects', 'reject', 'rejection', 'rejections']],
+			['process', ['total in process', 'in process', 'in progress', 'under process', 'interviews', 'interview']],
+			['offer', ['total offer process', 'offer process', 'offers', 'offer']],
+			['joined', ['total joined', 'joined', 'joining', 'joinees', 'joiners']]
+		];
+		for (const [k, words] of CARDS) if (has(...words)) { out.card = k; break; }
+		// Bare "select" is a card only when it is not choosing a unit ("select Field").
+		if (!out.card && has('select') && !out.units.length) out.card = 'select';
+		if (out.card) {
+			out.list = has('list', 'names', 'applicants list', 'who are', 'show all of them', 'details');
+			if (!out.tab) out.tab = 'dash';
+		}
+	}
+	if (!out.excel && out.cmp_fy) out.scroll = 'compare';
+
+	out.ok = !!(out.tab || out.card || out.units.length || out.all_units || out.preset || out.fy || out.cmp_fy || out.refresh
+		|| out.expand || out.excel || out.scroll);
+	return out;
+}
 const POD_STORE_KEY = 'pod-filters-v2';
 // Multi-select filters (all sent as JSON lists, all remembered between visits).
 // No Programme filter (the user asked): Units covers the same split — each
@@ -234,6 +341,7 @@ class PathwaysOverallDashboard {
 		this.$root.html(`
 			<style>${POD_CSS}</style>
 			<div class="pod-root">
+				<div class="pod-tabbar">
 				<div class="pod-tabs" role="tablist">
 					<button class="pod-tab is-on" data-tab="dash" role="tab" aria-selected="true">${__('Dashboard')}</button>
 					<button class="pod-tab" data-tab="headcount" role="tab" aria-selected="false" hidden>${__('Headcount')}</button>
@@ -242,6 +350,24 @@ class PathwaysOverallDashboard {
 					<button class="pod-tab" data-tab="funnel" role="tab" aria-selected="false">${__('Hiring Funnel')}</button>
 					<button class="pod-tab pod-tab-guide" data-tab="guide" role="tab" aria-selected="false">${__('Guide')}</button>
 				</div>
+				<div class="pod-voice-tools">
+					<button class="pod-voice-btn" id="pod-voice" type="button" aria-pressed="false"
+						title="${this.esc(__('Voice commands — click and say e.g. "open headcount"'))}">
+						<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15Zm6-3.5a1 1 0 1 0-2 0 4 4 0 0 1-8 0 1 1 0 1 0-2 0 6 6 0 0 0 5 5.91V20H8.5a1 1 0 1 0 0 2h7a1 1 0 1 0 0-2H13v-2.59a6 6 0 0 0 5-5.91Z"/></svg>
+						<span class="pod-voice-label">${__('Voice')}</span>
+					</button>
+					<button class="pod-voice-help" id="pod-voice-help" type="button" title="${this.esc(__('What can I say?'))}">?</button>
+				</div>
+				</div>
+				<div class="pod-voice-bar" id="pod-voice-bar" hidden>
+					<span class="pod-voice-state" id="pod-voice-state" aria-live="polite"></span>
+					<span class="pod-voice-meterbox" title="${this.esc(__('Microphone level'))}"><i id="pod-voice-meter"></i></span>
+					<input type="text" id="pod-voice-text" autocomplete="off" spellcheck="false"
+						placeholder="${this.esc(__('Speak, or type a command and press Enter — e.g. open headcount'))}" aria-label="${this.esc(__('Command'))}">
+					<button class="btn btn-primary btn-sm" id="pod-voice-go">${__('Go')}</button>
+					<button class="btn btn-default btn-sm" id="pod-voice-close" aria-label="${this.esc(__('Close'))}">✕</button>
+				</div>
+				<div class="pod-voice-bubble" id="pod-voice-bubble" role="status" aria-live="polite" hidden></div>
 				<div class="pod-filters">
 					<div class="pod-topbar">
 						<div class="pod-presets">
@@ -438,6 +564,7 @@ class PathwaysOverallDashboard {
 		});
 		$c.find('#pod-guide').on('click', () => this.open_guide());
 		this.bind_ai($c);
+		this.bind_voice($c);
 		$c.find('.pod-tab').on('click', (e) => this.show_tab(String($(e.currentTarget).data('tab'))));
 		$(document).on('click.pod', (e) => { if (!$(e.target).closest('.pod-ms').length) $('.pod-ms.open').removeClass('open'); });
 		this.bind_candidate_links($c);
@@ -943,11 +1070,12 @@ class PathwaysOverallDashboard {
 			};
 			$t.find('#pod-hc-apply').on('click', apply);
 			// A single value: one pick means the user is done choosing, so the year applies at once.
-			$t.find('#pod-hc-fy').on('change', (e) => { this.hc_state.fy = e.currentTarget.value; apply(); });
+			$t.find('#pod-hc-fy').on('change', (e) => { this.hc_state.fy = e.currentTarget.value; this.hc_cmp_fy = null; apply(); });
 			$t.find('#pod-hc-reset').on('click', () => {
 				this.hc_ms.units.clear(); this.hc_ms.depts.clear();
 				this.hc_state = { fy: (this.data.headcount || {}).fy || '', units: [], depts: [] };
 				this.hc_view = 'all';
+				this.hc_cmp_fy = null;
 				this.load_hc();
 			});
 			$t.find('#pod-hc-refresh').on('click', () => this.load_hc(true));
@@ -975,6 +1103,8 @@ class PathwaysOverallDashboard {
 		const $t = this.$root.find('#pod-hc-tab');
 		const s = this.hc_state;
 		this.hc_dirty = false;
+		// Only the latest request draws (a voice command can start a second load right after the first).
+		const req = this.hc_req = (this.hc_req || 0) + 1;
 		$t.find('#pod-hc-apply').prop('disabled', true).text(__('Loading…'));
 		$t.addClass('pod-loading');
 		frappe.call({
@@ -982,7 +1112,7 @@ class PathwaysOverallDashboard {
 			args: { fy: s.fy, units: JSON.stringify(s.units || []), depts: JSON.stringify(s.depts || []), refresh: refresh ? 1 : 0 },
 			callback: (r) => {
 				const h = r.message;
-				if (!h) return;
+				if (!h || req !== this.hc_req) return;
 				this.hc = h;
 				s.fy = h.fy;
 				$t.find('#pod-hc-fy').html(h.years.map(y => `<option value="${this.esc(y)}" ${y === h.fy ? 'selected' : ''}>${this.esc(y)}</option>`).join(''));
@@ -994,9 +1124,11 @@ class PathwaysOverallDashboard {
 				this.hc_cascade();
 				this.hc_ms.depts.setVal(h.filters.depts.filter(d => (h.options.depts || []).some(([x]) => x === d)));
 				this.draw_hc();
+				this.load_hc_cmp(refresh);
 			},
-			error: () => $t.find('#pod-hc-body').html(`<div class="pod-empty">${__('Could not load the headcount plan.')}</div>`),
+			error: () => { if (req === this.hc_req) $t.find('#pod-hc-body').html(`<div class="pod-empty">${__('Could not load the headcount plan.')}</div>`); },
 			always: () => {
+				if (req !== this.hc_req) return;
 				$t.find('#pod-hc-apply').prop('disabled', false).text(__('Apply'));
 				$t.removeClass('pod-loading');
 			}
@@ -1053,6 +1185,24 @@ class PathwaysOverallDashboard {
 				</div>
 				<div class="pod-hc-sum" id="pod-hc-apps-sum"></div>
 				<div class="pod-hc-table-wrap" id="pod-hc-apps"></div>
+			</section>
+			<section class="pod-panel" id="pod-hc-cmp-panel">
+				<div class="pod-panel-head">
+					<div>
+						<div class="pod-panel-title">${__('This year vs last year')}
+							${this.info_html(__('The same numbers as "Applicants by department" for two financial years side by side: HC Plan, Total Applicants, Offer Accepted, Offer Declined, Total Joined and Pending, with the change. Each year counts applicants whose application date is in that year, by their status today. Both years place applicants under departments by the same rule, so every line compares like with like. A year with no Headcount Plan shows — for HC Plan and Pending. Pick any other year in "Compare with". Click a blue number to see the applicants.'))}</div>
+						<div class="pod-hc-apps-sub" id="pod-hc-cmp-sub"></div>
+					</div>
+					<div class="pod-hc-tools">
+						<label class="pod-hc-cmp-pick">${__('Compare FY {0} with', [this.esc(h.fy)])}
+							<select class="pod-hc-fy" id="pod-hc-cmp-fy"></select></label>
+						<button class="btn btn-xs btn-default" id="pod-hc-cmp-expand">${this.hc_closed.size ? __('Expand all') : __('Collapse all')}</button>
+						<button class="btn btn-xs btn-default" id="pod-hc-cmp-xlsx" title="${this.esc(__('This comparison as an Excel sheet (same years, units and departments)'))}">⬇ ${__('Download Excel')}</button>
+					</div>
+				</div>
+				<div class="pod-hc-sum pod-hc-cmp-sum" id="pod-hc-cmp-sum"></div>
+				<div class="pod-hc-cmp-note" id="pod-hc-cmp-note" hidden></div>
+				<div class="pod-hc-table-wrap" id="pod-hc-cmp"><div class="pod-empty">${__('Loading last year…')}</div></div>
 			</section>
 			<section class="pod-hc-guide ${guide_closed ? 'is-closed' : ''}">
 				<div class="pod-hc-guide-head">
@@ -1142,20 +1292,209 @@ class PathwaysOverallDashboard {
 		$b.find('#pod-hc-xlsx').on('click', () => xlsx('summary'));
 		$b.find('#pod-hc-apps-xlsx').on('click', () => xlsx('applicants'));
 		this.draw_hc_apps();
-		// Both tables share one open / closed state, so their buttons stay in step.
-		$b.find('#pod-hc-expand, #pod-hc-apps-expand').on('click', () => {
+		// All three tables share one open / closed state, so their buttons stay in step.
+		$b.find('#pod-hc-expand, #pod-hc-apps-expand, #pod-hc-cmp-expand').on('click', () => {
 			if (this.hc_closed.size) this.hc_closed.clear();
 			else h.units.forEach(u => this.hc_closed.add(u.unit));
-			this.hc_sync_expand();
-			this.draw_hc_table();
-			this.draw_hc_apps();
+			this.hc_redraw();
+		});
+		// "This year vs last year": another year reloads only this panel.
+		$b.find('#pod-hc-cmp-fy').on('change', (e) => { this.hc_cmp_fy = e.currentTarget.value; this.load_hc_cmp(); });
+		$b.find('#pod-hc-cmp-xlsx').on('click', () => {
+			const c = this.hc_cmp;
+			if (!c) return;
+			const q = new URLSearchParams({ fy: c.fy, cmp_fy: c.cmp_fy, units: JSON.stringify(c.filters.units || []), depts: JSON.stringify(c.filters.depts || []) });
+			window.open(`/api/method/${POD_HC_API}download_headcount_compare_xlsx?${q.toString()}`, '_blank', 'noopener');
 		});
 		this.count_up($cards);
 	}
 
-	// Both tables' Expand / Collapse buttons show the same label (one shared state).
+	// Every table's Expand / Collapse button shows the same label (one shared state).
 	hc_sync_expand() {
-		this.$root.find('#pod-hc-expand, #pod-hc-apps-expand').text(this.hc_closed.size ? __('Expand all') : __('Collapse all'));
+		this.$root.find('#pod-hc-expand, #pod-hc-apps-expand, #pod-hc-cmp-expand').text(this.hc_closed.size ? __('Expand all') : __('Collapse all'));
+	}
+
+	// A unit opened / closed in one table: redraw all three.
+	hc_redraw() {
+		this.hc_sync_expand();
+		this.draw_hc_table();
+		this.draw_hc_apps();
+		this.draw_hc_cmp();
+	}
+
+	// ── This year vs last year (2026-12-01; server: headcount.get_headcount_compare) ──
+	// Loaded after the rest of the tab (one more scan per unit), with the tab's own filters.
+	load_hc_cmp(refresh = false) {
+		const h = this.hc;
+		const $p = this.$root.find('#pod-hc-cmp-panel');
+		if (!h || !$p.length) return;
+		const req = this.hc_cmp_req = (this.hc_cmp_req || 0) + 1;
+		$p.addClass('pod-loading');
+		frappe.call({
+			method: POD_HC_API + 'get_headcount_compare',
+			args: { fy: h.fy, cmp_fy: this.hc_cmp_fy || '', units: JSON.stringify(h.filters.units || []),
+				depts: JSON.stringify(h.filters.depts || []), refresh: refresh ? 1 : 0 },
+			callback: (r) => {
+				if (req !== this.hc_cmp_req || !r.message) return;
+				this.hc_cmp = r.message;
+				this.draw_hc_cmp();
+			},
+			error: () => { if (req === this.hc_cmp_req) $p.find('#pod-hc-cmp').html(`<div class="pod-empty">${__('Could not load the comparison.')}</div>`); },
+			always: () => { if (req === this.hc_cmp_req) $p.removeClass('pod-loading'); }
+		});
+	}
+
+	draw_hc_cmp() {
+		const c = this.hc_cmp;
+		const h = this.hc;
+		const $p = this.$root.find('#pod-hc-cmp-panel');
+		if (!c || !h || !$p.length || c.fy !== h.fy) return;
+		// Older year on the left; Change = newer − older (also when the other year is later).
+		const [A, B] = c.cmp_fy < c.fy ? ['prev', 'cur'] : ['cur', 'prev'];
+		const T = c.total;
+		const fa = T[A].fy, fb = T[B].fy;
+		const COUNT = ['applicants', 'o_accepted', 'o_declined', 't_joined'];
+		const is_count = (k) => COUNT.includes(k);
+		$p.find('#pod-hc-cmp-fy').html(c.years.filter(y => y !== c.fy)
+			.map(y => `<option value="${this.esc(y)}" ${y === c.cmp_fy ? 'selected' : ''}>${this.esc(y)}${y === this.hc_prev_fy(c.fy) ? ` (${__('last year')})` : ''}</option>`).join(''));
+		$p.find('#pod-hc-cmp-sub').text(__('FY {0} ({1} – {2}) vs FY {3} ({4} – {5}) · applications by application date in each year · status as of today',
+			[fa, this.fmt_date(T[A].from_date), this.fmt_date(T[A].to_date), fb, this.fmt_date(T[B].from_date), this.fmt_date(T[B].to_date)]));
+
+		// Change cell: arrow, amount, % of the older year. Green / red only where one way is clearly better.
+		const delta = (a, b, better) => {
+			if (a === null || a === undefined || b === null || b === undefined) return '<span class="pod-muted">—</span>';
+			const d = b - a;
+			if (!d) return '<span class="pod-hc-chg is-flat">0</span>';
+			const pct = a ? Math.round((Math.abs(d) / a) * 1000) / 10 : null;
+			const tone = !better ? '' : ((d > 0) === (better === 'up') ? ' is-good' : ' is-bad');
+			const tip = __('FY {0}: {1} → FY {2}: {3}', [fa, this.n(a), fb, this.n(b)]);
+			return `<span class="pod-hc-chg${tone}" title="${this.esc(tip)}">${d > 0 ? '▲' : '▼'} ${d > 0 ? '+' : '−'}${this.n(Math.abs(d))}${pct !== null ? `<small>${d > 0 ? '+' : '−'}${pct}%</small>` : ''}</span>`;
+		};
+		const val = (v) => (v === null || v === undefined ? '—' : this.n(v));
+
+		// Summary strip: the newer year big, the older year and the change under it.
+		$p.find('#pod-hc-cmp-sum').html(c.cols.map(col => {
+			const a = T[A][col.key], b = T[B][col.key];
+			return `<div class="pod-hc-sum-i pod-hc-cmp-i${col.key === 'pending' ? ' is-pend' : ''}" title="${this.esc(__(col.desc))}">
+				<span>${this.esc(__(col.label))}</span>
+				<b>${val(b)}<em>FY ${this.esc(fb)}</em></b>
+				<div class="pod-hc-cmp-line"><span class="pod-muted">FY ${this.esc(fa)}: ${val(a)}</span>${a === null || a === undefined || b === null || b === undefined ? '' : delta(a, b, col.better)}</div>
+			</div>`;
+		}).join(''));
+
+		// Years without a plan: say so once (and offer to create it when that year can have one).
+		const notes = [A, B].filter(s => T[s].units_no_plan.length).map(s => {
+			const y = T[s].fy, list = T[s].units_no_plan;
+			const can = h.can_create && (h.years || []).includes(y);
+			return `<div>${list.length === c.n_units
+				? __('No unit has a Headcount Plan for FY {0} yet, so HC Plan and Pending show — for that year.', [this.esc(y)])
+				: __('No Headcount Plan for FY {0}: {1}. HC Plan and Pending show — for them in that year.', [this.esc(y), this.esc(list.join(', '))])}${can ? ` <a class="pod-hc-cmp-new" data-fy="${this.esc(y)}">+ ${__('Create a FY {0} plan', [this.esc(y)])}</a>` : ''}</div>`;
+		});
+		$p.find('#pod-hc-cmp-note').html(notes.join('')).prop('hidden', !notes.length);
+
+		const span = c.cols.filter(col => is_count(col.key)).length * 3;
+		// "+ Create" only on the unit line (a plan is one per unit and year).
+		const plan_cell = (u, s, v, is_unit) => {
+			if (v === null || v === undefined) {
+				const y = T[s].fy;
+				return is_unit && !u.plan[s] && h.can_create && (h.years || []).includes(y)
+					? `<td class="is-num pod-hc-plan"><a class="pod-hc-planlink is-new" data-new="${this.esc(u.unit)}" data-fy="${this.esc(y)}" title="${this.esc(__('Create the {0} Headcount Plan for {1}', [u.unit, y]))}">+ ${__('Create')}</a></td>`
+					: '<td class="is-num pod-hc-plan"><span class="pod-muted">—</span></td>';
+			}
+			return u && u.plan[s]
+				? `<td class="is-num pod-hc-plan"><a class="pod-hc-planlink${v ? '' : ' is-zero'}" data-plan="${this.esc(u.plan[s])}" title="${this.esc(__('Open Headcount Plan {0}', [u.plan[s]]))}">${this.n(v)}</a></td>`
+				: `<td class="is-num pod-hc-plan">${v ? this.n(v) : '<span class="pod-zero">0</span>'}</td>`;
+		};
+		const count_cell = (o, s, k, at) => {
+			const v = o[s][k] || 0;
+			return `<td class="is-num">${v && at ? `<a class="pod-num pod-hc-cnum" ${at} data-m="${k}" data-s="${s}">${this.n(v)}</a>` : (v ? this.n(v) : '<span class="pod-zero">0</span>')}</td>`;
+		};
+		const pend_cell = (o, s) => {
+			const v = o[s].pending;
+			return `<td class="is-num pod-hc-pendcell">${v === null || v === undefined ? '<span class="pod-muted">—</span>' : (v ? `<b class="pod-hc-pend">${this.n(v)}</b>` : '<span class="pod-zero">0</span>')}</td>`;
+		};
+		// One line: for every column group FY older | FY newer | Change.
+		const cells = (o, u, tracked, at, has_hc = true) => c.cols.map((col, i) => {
+			const k = col.key;
+			// One merged, muted cell instead of a row of zeros / dashes (as in "Applicants by department").
+			if (is_count(k) && !tracked) return i === 1 ? `<td class="pod-hc-note pod-hc-cmp-g" colspan="${span}">${__('Plan only — this unit\'s applicants are not on the dashboard yet')}</td>` : '';
+			if (is_count(k) && !o[A].applicants && !o[B].applicants) return i === 1 ? `<td class="pod-hc-note pod-hc-cmp-g" colspan="${span}">${__('No applicants in FY {0} or FY {1}', [this.esc(fa), this.esc(fb)])}</td>` : '';
+			const g = i ? ' pod-hc-cmp-g' : '';
+			let a, b;
+			if (k === 'hc') {
+				if (!has_hc) return `<td class="is-num pod-hc-plan${g}"><span class="pod-muted">—</span></td><td class="is-num pod-hc-plan"><span class="pod-muted">—</span></td><td class="is-num pod-hc-chgcell"><span class="pod-muted">—</span></td>`;
+				a = plan_cell(u, A, o[A].hc, o === u); b = plan_cell(u, B, o[B].hc, o === u);
+			} else if (k === 'pending') {
+				if (!has_hc) return `<td class="is-num pod-hc-pendcell${g}"><span class="pod-muted">—</span></td><td class="is-num pod-hc-pendcell"><span class="pod-muted">—</span></td><td class="is-num pod-hc-chgcell"><span class="pod-muted">—</span></td>`;
+				a = pend_cell(o, A); b = pend_cell(o, B);
+			} else {
+				a = count_cell(o, A, k, at); b = count_cell(o, B, k, at);
+			}
+			return a.replace('<td class="', `<td class="${g.trim()} `) + b + `<td class="is-num pod-hc-chgcell">${delta(o[A][k], o[B][k], col.better)}</td>`;
+		}).join('');
+
+		let body = '';
+		c.units.forEach((u) => {
+			const closed = this.hc_closed.has(u.unit);
+			const at = u.tracked ? `data-part="all" data-u="${this.esc(u.unit)}"` : '';
+			body += `<tr class="pod-hc-unit" data-u="${this.esc(u.unit)}">
+				<td><span class="pod-hc-caret ${closed ? '' : 'is-open'}" aria-hidden="true">›</span><b>${this.esc(u.unit)}</b>
+					<span class="pod-muted pod-hc-cnt">${u.depts.length === 1 ? __('1 department') : __('{0} departments', [u.depts.length])}</span></td>
+				${cells(u, u, u.tracked, at)}</tr>`;
+			if (closed) return;
+			u.depts.forEach(d => {
+				const dat = u.tracked ? `data-part="dept" data-u="${this.esc(u.unit)}" data-d="${this.esc(d.dept)}"` : '';
+				body += `<tr class="pod-hc-dept"><td><div class="pod-hc-dname">${this.esc(d.dept)}</div></td>${cells(d, u, u.tracked, dat)}</tr>`;
+			});
+			if (u.none) {
+				body += `<tr class="pod-hc-dept pod-hc-none"><td><i>${__('Not in the plan')}</i>
+					${this.info_html(__("Applicants whose department is not one of this unit's plan departments (in either year), or whose department is empty and could not be placed by role."))}</td>
+					${cells(u.none, null, true, `data-part="none" data-u="${this.esc(u.unit)}"`, false)}</tr>`;
+			}
+		});
+		const $w = $p.find('#pod-hc-cmp');
+		if (!body) { $w.html(`<div class="pod-empty">${__('Nothing planned for these filters.')}</div>`); return; }
+		const foot = c.cols.map((col, i) => {
+			const k = col.key, g = i ? ' pod-hc-cmp-g' : '';
+			const cls = k === 'pending' ? ' pod-hc-pendcell' : '';
+			return `<td class="is-num${g}${cls}">${val(T[A][k])}</td><td class="is-num${cls}">${val(T[B][k])}</td><td class="is-num pod-hc-chgcell">${delta(T[A][k], T[B][k], col.better)}</td>`;
+		}).join('');
+		$w.html(`<table class="pod-table pod-hc-table pod-hc-apps pod-hc-cmp">
+			<colgroup><col class="pod-hc-c-name">${c.cols.map(() => '<col><col><col class="pod-hc-c-chg">').join('')}</colgroup>
+			<thead>
+				<tr class="pod-hc-grp">
+					<th rowspan="2" class="pod-hc-th-name">${__('Unit / Department')}</th>
+					${c.cols.map((col, i) => `<th colspan="3" class="${i ? 'pod-hc-cmp-g' : ''}" title="${this.esc(__(col.desc))}">${this.esc(__(col.label))}</th>`).join('')}
+				</tr>
+				<tr>${c.cols.map((_, i) => `<th class="is-num${i ? ' pod-hc-cmp-g' : ''}">FY ${this.esc(fa)}</th><th class="is-num">FY ${this.esc(fb)}</th>
+					<th class="is-num pod-hc-chgcell" title="${this.esc(__('FY {0} − FY {1}', [fb, fa]))}">${__('Change')}</th>`).join('')}</tr>
+			</thead>
+			<tbody>${body}</tbody>
+			<tfoot><tr><td>${__('Total')}</td>${foot}</tr></tfoot>
+		</table>`);
+		$w.find('.pod-hc-unit').on('click', (e) => {
+			if ($(e.target).closest('a, .pod-info').length) return;
+			const u = String($(e.currentTarget).data('u'));
+			this.hc_closed.has(u) ? this.hc_closed.delete(u) : this.hc_closed.add(u);
+			this.hc_redraw();
+		});
+		$w.find('.pod-hc-cnum').on('click', (e) => {
+			const $a = $(e.currentTarget);
+			const s = String($a.data('s'));
+			const yr = { fy: T[s].fy, with: T[s === 'cur' ? 'prev' : 'cur'].fy, from_date: T[s].from_date, to_date: T[s].to_date };
+			this.hc_drill(String($a.data('m')), String($a.data('part')), String($a.data('u')), $a.data('d') !== undefined ? String($a.data('d')) : null, yr);
+		});
+		$p.find('.pod-hc-planlink, .pod-hc-cmp-new').off('click').on('click', (e) => {
+			const $a = $(e.currentTarget);
+			if ($a.data('plan')) frappe.set_route('Form', 'Headcount Plan', String($a.data('plan')));
+			else frappe.new_doc('Headcount Plan', Object.assign({ financial_year: String($a.data('fy')) }, $a.data('new') ? { unit: String($a.data('new')) } : {}));
+		});
+	}
+
+	// '2025-26' → '2024-25'
+	hc_prev_fy(fy) {
+		const y = parseInt(String(fy).slice(0, 4), 10) - 1;
+		return `${y}-${String(y + 1).slice(-2)}`;
 	}
 
 	// "Applicants by department" — first panel of the Headcount tab. Department | HC Plan |
@@ -1276,9 +1615,7 @@ class PathwaysOverallDashboard {
 			if ($(e.target).closest('a, .pod-info').length) return;
 			const u = String($(e.currentTarget).data('u'));
 			this.hc_closed.has(u) ? this.hc_closed.delete(u) : this.hc_closed.add(u);
-			this.hc_sync_expand();
-			this.draw_hc_table();
-			this.draw_hc_apps();
+			this.hc_redraw();
 		});
 		$w.find('.pod-hc-anum').on('click', (e) => {
 			const $a = $(e.currentTarget);
@@ -1428,9 +1765,7 @@ class PathwaysOverallDashboard {
 			if ($(e.target).closest('a, .pod-info').length) return;
 			const u = String($(e.currentTarget).data('u'));
 			this.hc_closed.has(u) ? this.hc_closed.delete(u) : this.hc_closed.add(u);
-			this.hc_sync_expand();
-			this.draw_hc_table();
-			this.draw_hc_apps();
+			this.hc_redraw();
 		});
 		$w.find('.pod-hc-link').on('click', (e) => {
 			const $a = $(e.currentTarget);
@@ -1446,19 +1781,21 @@ class PathwaysOverallDashboard {
 
 	// One headcount number → its applicants (popup with sort, search, CSV). Only the financial
 	// year and this plan line apply — the page filters are cleared for the list.
-	hc_drill(measure, part, unit = null, dept = null) {
+	// `yr` (This year vs last year): {fy, with, from_date, to_date} of the number's own year.
+	hc_drill(measure, part, unit = null, dept = null, yr = null) {
 		const h = this.hc;
+		const y = yr || { fy: h.fy, from_date: h.from_date, to_date: h.to_date };
 		const ml = measure === 'applicants' ? __('Total Applicants')
 			: ([...h.measures, ...(h.tally_cols || []), ...(h.offer_cols || [])].find(x => x.key === measure) || {}).label || measure;
 		const units = part === 'all' ? (unit ? [unit] : h.filters.units) : [unit];
 		const scope = h.units.filter(u => u.tracked && (!unit || u.unit === unit));
 		const where = part === 'all' ? (unit || (h.filters.units.length ? h.filters.units.join(', ') : __('All units')))
 			: part === 'none' ? `${unit} · ${__('Not in the plan')}` : `${unit} · ${dept}`;
-		this.drill('registrations', `${__(ml)} · ${where} · FY ${h.fy}`, Object.assign(
+		this.drill('registrations', `${__(ml)} · ${where} · FY ${y.fy}`, Object.assign(
 			Object.fromEntries(POD_LIST_FILTERS.map(k => [k, []])),
-			{ programs: scope.map(u => u.program), from_date: h.from_date, to_date: h.to_date,
-				units: part === 'all' && !unit ? scope.map(u => ({ program: u.program, unit: u.unit, value: u[measure] })) : [],
-				hc: JSON.stringify({ fy: h.fy, measure, part, units, depts: part === 'all' ? h.filters.depts : [], dept }) }));
+			{ programs: scope.map(u => u.program), from_date: y.from_date, to_date: y.to_date,
+				units: part === 'all' && !unit && !yr ? scope.map(u => ({ program: u.program, unit: u.unit, value: u[measure] })) : [],
+				hc: JSON.stringify({ fy: y.fy, with: y.with || undefined, measure, part, units, depts: part === 'all' ? h.filters.depts : [], dept }) }));
 	}
 
 	render_cards() {
@@ -1806,7 +2143,10 @@ class PathwaysOverallDashboard {
 	// Model text is escaped before markdown, so it can never inject HTML.
 	ai_md(text) {
 		const safe = String(text || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-		return frappe.markdown ? frappe.markdown(safe) : `<p>${safe.replace(/\n/g, '<br>')}</p>`;
+		const html = frappe.markdown ? frappe.markdown(safe) : `<p>${safe.replace(/\n/g, '<br>')}</p>`;
+		// Tables scroll sideways inside the message instead of breaking words ("Fie ld"); numbers line up right.
+		return html.replace(/<table/g, '<div class="pod-ai-tbl"><table').replace(/<\/table>/g, '</table></div>')
+			.replace(/<td>(\s*[\d,.%+\-−]+\s*)<\/td>/g, '<td class="is-num">$1</td>');
 	}
 
 	ai_render(pending) {
@@ -1829,7 +2169,7 @@ class PathwaysOverallDashboard {
 		}
 		$log.html(this.ai_history.map(m => m.role === 'user'
 			? `<div class="pod-ai-msg is-user">${this.esc(m.content)}</div>`
-			: `<div class="pod-ai-msg is-ai ${m.error ? 'is-error' : ''}">${this.ai_md(m.content)}${used(m.steps)}</div>`).join('')
+			: `<div class="pod-ai-msg is-ai ${m.error ? 'is-error' : ''} ${/\n\s*\|/.test(m.content || '') ? 'has-table' : ''}">${this.ai_md(m.content)}${used(m.steps)}</div>`).join('')
 			+ (pending ? `<div class="pod-ai-msg is-ai is-pending"><span class="pod-ai-dots"><i></i><i></i><i></i></span> ${__('Looking up the numbers…')}</div>` : ''));
 		$log.scrollTop($log[0].scrollHeight);
 	}
@@ -2509,6 +2849,7 @@ class PathwaysOverallDashboard {
 			{ id: 'headcount', title: __('Headcount'), go: 'headcount', lead: __('The hiring plan for the year, per department, against offers and joining.'), rows: [
 				[__('Filters'), __('Financial year (April – March, changes at once), Units and Departments, then Apply. The page filter bar does not apply on this tab; Reset goes back to all units and departments.')],
 				[__('Applicants by department'), __('For each department: HC Plan, Total Applicants this year, where they are now (New, Select, Reject, In Process — same rules as the Dashboard top cards), Offer Accepted, Offer Declined and Total Joined. Pending = HC Plan − Total Joined (never below 0) = still to hire.')],
+				[__('This year vs last year'), __('HC Plan, Total Applicants, Offer Accepted, Offer Declined, Total Joined and Pending for this year and last year side by side, with the change (▲ / ▼, green = better, red = worse). "Compare with" picks any other year. A year with no Headcount Plan shows — for HC Plan and Pending; + Create starts that year\'s plan.')],
 				[__('Cards'), __('Planned, Offers YTD, Joined YTD, Declines YTD, Open positions (planned − joined for each department, never below 0) and Not started (planned, no offer yet). Click a card to list the applicants or departments behind it.')],
 				[__('Plan vs joined · Biggest gaps'), __('Light bar = planned, dark bar = joined. Click a unit to narrow the tab to it. Biggest gaps lists the departments with the most positions still open.')],
 				[__('Plan table'), __('Unit → department with roles, planned, offers, joined, open and % filled, and a status: Not started, In progress, Filled, Over plan, Not in the plan or Plan only. Download Excel gives the same table in the team\'s summary layout.')],
@@ -2596,6 +2937,346 @@ class PathwaysOverallDashboard {
 		$g.find('.pod-gd-nav a').on('click', (e) => {
 			const el = $g.find(`#pod-gd-${$(e.currentTarget).data('to')}`)[0];
 			if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+		});
+	}
+
+	// ── Voice commands (2026-12-01) ─────────────────────────────────────────
+	// Click the mic, say e.g. "open headcount", "show Field", "last 90 days",
+	// "compare with 2023-24", "download Excel", "ask how many joined". The
+	// browser turns speech into text (Chrome / Edge: Web Speech API, which
+	// sends the audio to the browser's speech service); pod_voice_parse()
+	// turns the text into page actions — nothing is sent to our server.
+	bind_voice($c) {
+		const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+		this.voice_ok = !!(SR && window.isSecureContext);
+		const $btn = $c.find('#pod-voice');
+		const $in = $c.find('#pod-voice-text');
+		$c.find('#pod-voice-help').on('click', () => this.voice_help());
+		if (!this.voice_ok) {
+			$btn.addClass('is-off').attr('title', !SR
+				? __('Speaking needs Google Chrome or Microsoft Edge — you can still type a command')
+				: __('Speaking needs a secure (https) address — you can still type a command'));
+		}
+		// Mic button: open the command bar and listen (or stop when already listening).
+		$btn.on('click', () => {
+			if (this.voice_on) { this.voice_stop(); return; }
+			this.voice_open();
+			if (this.voice_ok) this.voice_start();
+		});
+		// Typing: Enter (or Go) runs what is in the box, Esc closes the bar.
+		$in.on('input', () => { this.voice_typed = true; });
+		$in.on('keydown', (e) => {
+			if (e.key === 'Enter') { e.preventDefault(); this.voice_submit(); }
+			else if (e.key === 'Escape') { e.preventDefault(); this.voice_close(); }
+		});
+		$c.find('#pod-voice-go').on('click', () => this.voice_submit());
+		$c.find('#pod-voice-close').on('click', () => this.voice_close());
+		// Leaving the page stops the microphone.
+		if (frappe.router && frappe.router.on) frappe.router.on('change', () => this.voice_close());
+	}
+
+	// Command bar under the tabs: state, mic level, a text box (speech fills it; typing works too), Go, ✕.
+	voice_open() {
+		const $c = this.$root;
+		this.voice_typed = false;
+		$c.find('#pod-voice-text').val('');
+		$c.find('#pod-voice-bar').prop('hidden', false);
+		this.voice_bubble(null);
+		this.voice_state(this.voice_ok ? 'listen' : 'type');
+		setTimeout(() => $c.find('#pod-voice-text').trigger('focus'), 30);
+	}
+
+	voice_close() {
+		this.voice_stop();
+		this.$root.find('#pod-voice-bar').prop('hidden', true);
+	}
+
+	voice_state(kind, text = '') {
+		const label = {
+			listen: __('Listening… speak now'),
+			type: this.voice_ok ? __('Type a command and press Enter') : __('Speaking is not available in this browser — type a command and press Enter'),
+			warn: text, idle: text || __('Click the mic to speak again, or type and press Enter')
+		}[kind];
+		this.$root.find('#pod-voice-bar').attr('data-state', kind);
+		this.$root.find('#pod-voice-state').html(`${kind === 'listen' ? '<span class="pod-voice-dot"></span>' : ''}<span>${this.esc(label)}</span>`);
+	}
+
+	// Enter / Go: run what is in the box.
+	voice_submit() {
+		const txt = String(this.$root.find('#pod-voice-text').val() || '').trim();
+		if (!txt) { this.$root.find('#pod-voice-text').trigger('focus'); return; }
+		this.voice_done = true;
+		this.voice_stop();
+		this.voice_finish([txt]);
+	}
+
+	// Run a command; on success close the bar, otherwise keep it open so the text can be fixed.
+	voice_finish(alts) {
+		const ok = this.voice_run(alts);
+		if (ok) this.$root.find('#pod-voice-bar').prop('hidden', true);
+		else {
+			this.voice_state('idle', __('Not a command I know — change the text and press Enter, or click the mic to try again'));
+			this.$root.find('#pod-voice-text').val(alts[0] || '').trigger('focus');
+		}
+	}
+
+	voice_start() {
+		const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+		const rec = new SR();
+		rec.lang = 'en-IN';
+		rec.interimResults = true;
+		rec.continuous = false;
+		rec.maxAlternatives = 3;
+		this.voice_rec = rec;
+		this.voice_on = true;
+		this.voice_done = false;
+		this.voice_heard = '';
+		const $in = this.$root.find('#pod-voice-text');
+		this.$root.find('#pod-voice').addClass('is-on').attr('aria-pressed', 'true').find('.pod-voice-label').text(__('Stop'));
+		this.voice_state('listen');
+		this.voice_meter_start();
+		rec.onresult = (e) => {
+			const res = e.results[e.results.length - 1];
+			this.voice_heard = res[0].transcript;
+			// What is being said shows in the box as it is said (unless the user started typing).
+			if (!this.voice_typed) $in.val(this.voice_heard);
+			if (!res.isFinal || this.voice_typed) return;
+			this.voice_done = true;
+			this.voice_stop();
+			// Try each alternative the browser heard; the first that is a command wins.
+			this.voice_finish(Array.from(res).map(a => a.transcript));
+		};
+		rec.onerror = (e) => {
+			if (e.error === 'aborted') return;
+			const msg = {
+				'not-allowed': __('Microphone blocked — click the lock icon in the address bar, allow Microphone, and try again. You can also type the command.'),
+				'service-not-allowed': __('Microphone blocked for this site — allow it in the browser, or type the command.'),
+				'no-speech': __('Didn\'t hear anything — check the microphone, or type the command and press Enter.'),
+				'audio-capture': __('No microphone found — plug one in, or type the command.'),
+				network: __('The browser\'s speech service could not be reached (needs internet). Type the command and press Enter.')
+			}[e.error] || __('Voice stopped ({0}) — type the command and press Enter.', [e.error]);
+			this.voice_err = msg;
+		};
+		rec.onend = () => {
+			this.voice_on = false;
+			this.voice_meter_stop();
+			this.$root.find('#pod-voice').removeClass('is-on').attr('aria-pressed', 'false').find('.pod-voice-label').text(__('Voice'));
+			if (this.voice_done) return;
+			// Speech ended without a final result: run what was heard so far, if anything.
+			if (this.voice_heard && !this.voice_typed) { this.voice_done = true; this.voice_finish([this.voice_heard]); return; }
+			if (!this.$root.find('#pod-voice-bar').prop('hidden')) this.voice_state(this.voice_err ? 'warn' : 'idle', this.voice_err || '');
+			this.voice_err = null;
+		};
+		try { rec.start(); } catch (err) { rec.onend(); }
+	}
+
+	voice_stop() {
+		if (this.voice_rec && this.voice_on) {
+			try { this.voice_rec.abort(); } catch (err) { /* already stopped */ }
+		}
+		this.voice_meter_stop();
+	}
+
+	// Microphone level bar: shows whether the mic hears anything at all (the usual reason
+	// "Listening…" never ends is a muted / wrong input device).
+	voice_meter_start() {
+		const $bar = this.$root.find('#pod-voice-meter');
+		if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !(window.AudioContext || window.webkitAudioContext)) return;
+		const started = Date.now();
+		let loud = false;
+		navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+			if (!this.voice_on) { stream.getTracks().forEach(t => t.stop()); return; }
+			const ctx = new (window.AudioContext || window.webkitAudioContext)();
+			const an = ctx.createAnalyser();
+			an.fftSize = 512;
+			ctx.createMediaStreamSource(stream).connect(an);
+			const buf = new Uint8Array(an.fftSize);
+			this.voice_meter = { stream, ctx };
+			const tick = () => {
+				if (!this.voice_meter) return;
+				an.getByteTimeDomainData(buf);
+				let peak = 0;
+				for (let i = 0; i < buf.length; i++) peak = Math.max(peak, Math.abs(buf[i] - 128));
+				const lvl = Math.min(1, peak / 64);
+				$bar.css('width', `${Math.round(lvl * 100)}%`);
+				if (lvl > 0.06) loud = true;
+				if (!loud && Date.now() - started > 4000 && this.voice_on && !this.voice_heard) {
+					this.voice_state('warn', __('No sound from the microphone — check it is not muted and the right input is chosen in system settings. You can type the command.'));
+					loud = true;     // say it once
+				}
+				this.voice_meter.raf = requestAnimationFrame(tick);
+			};
+			tick();
+		}).catch(() => { /* permission is reported by the speech error */ });
+	}
+
+	voice_meter_stop() {
+		const m = this.voice_meter;
+		this.voice_meter = null;
+		if (!m) return;
+		cancelAnimationFrame(m.raf);
+		m.stream.getTracks().forEach(t => t.stop());
+		try { m.ctx.close(); } catch (e) { /* closed */ }
+		this.$root.find('#pod-voice-meter').css('width', '0');
+	}
+
+	// The small box under the tabs: what was heard / what happened. html = null hides it.
+	voice_bubble(html, cls = '', hide_after = 0) {
+		const $b = this.$root.find('#pod-voice-bubble');
+		clearTimeout(this.voice_timer);
+		if (html === null) { $b.prop('hidden', true); return; }
+		$b.attr('class', `pod-voice-bubble ${cls}`).html(html).prop('hidden', false);
+		if (hide_after) this.voice_timer = setTimeout(() => $b.prop('hidden', true), hide_after);
+	}
+
+	voice_run(alts) {
+		const units = [...new Set([...((this.data || {}).options || {}).units || [], ...((this.hc || {}).options || {}).units || []])];
+		let cmd = null, heard = alts[0] || '';
+		for (const t of alts) {
+			const c = pod_voice_parse(t, units);
+			if (c.ok) { cmd = c; heard = t; break; }
+		}
+		const said = `<span class="pod-voice-heard">“${this.esc(heard)}”</span>`;
+		// Not a page command but a real sentence (2+ words): it is a question — send it to Ask AI.
+		if (!cmd && heard.trim().split(/\s+/).length >= 2) {
+			this.voice_ask(heard.trim());
+			this.voice_bubble(`<span class="pod-voice-ok">✓</span>${said}<span>${__('Sent to Ask AI')}</span>`, 'is-ok', 4500);
+			return true;
+		}
+		if (!cmd) {
+			this.voice_bubble(`${said}<span>${__('Not a command I know.')}</span>
+				<button class="btn btn-xs btn-default pod-voice-ask">${__('Ask AI this')}</button>
+				<button class="btn btn-xs btn-default pod-voice-list">${__('What can I say?')}</button>`, 'is-warn', 9000);
+			const $b = this.$root.find('#pod-voice-bubble');
+			$b.find('.pod-voice-ask').on('click', () => { this.voice_bubble(null); this.voice_ask(heard); });
+			$b.find('.pod-voice-list').on('click', () => { this.voice_bubble(null); this.voice_help(); });
+			return false;
+		}
+		const done = [];
+		const $c = this.$root;
+		const click = (sel) => { const $x = $c.find(sel).filter(':visible').first(); if ($x.length) { $x.trigger('click'); return true; } return false; };
+
+		if (cmd.help) { this.voice_help(); done.push(__('Showing what you can say')); }
+		if (cmd.close) {
+			if (window.cur_dialog && window.cur_dialog.display) window.cur_dialog.hide();
+			else $c.find('#pod-ai').prop('hidden', true);
+			done.push(__('Closed'));
+		}
+		if (cmd.ask !== null && cmd.ask !== undefined) { this.voice_ask(cmd.ask); done.push(cmd.ask ? __('Asking AI') : __('Opened Ask AI')); }
+
+		// Tab: said, or implied (a financial year / compare → Headcount; a date range on Headcount / Guide → Dashboard).
+		let tab = cmd.tab;
+		if (!tab && (cmd.fy || cmd.cmp_fy)) tab = 'headcount';
+		if (!tab && cmd.preset && ['headcount', 'guide'].includes(this.tab)) tab = 'dash';
+		if (tab === 'headcount' && $c.find('.pod-tab[data-tab="headcount"]').prop('hidden')) {
+			this.voice_bubble(`${said}<span>${__('The Headcount tab is not available for you.')}</span>`, 'is-warn', 6000);
+			return true;
+		}
+		const moved = tab && tab !== this.tab;
+		if (moved) this.show_tab(tab);
+		if (moved || (tab && !cmd.card)) done.push(__('Opened {0}', [$c.find(`.pod-tab[data-tab="${tab}"]`).text().trim()]));
+		const on_hc = this.tab === 'headcount';
+
+		// Units (and "all units") — the Headcount tab's own filter there, the page filter elsewhere.
+		if (cmd.units.length || cmd.all_units) {
+			if (on_hc && this.hc_ms) {
+				const allowed = ((this.hc || {}).options || {}).units;
+				const keep = cmd.all_units ? [] : cmd.units.filter(u => !allowed || allowed.includes(u));
+				this.hc_ms.units.setVal(keep);
+				this.hc_ms.depts.clear();
+				this.hc_state.units = keep;
+				this.hc_state.depts = [];
+				if (!cmd.fy && !cmd.cmp_fy) this.load_hc();
+			} else if (this.ms.units) {
+				const allowed = ((this.data || {}).options || {}).units || [];
+				this.ms.units.setVal(cmd.all_units ? [] : cmd.units.filter(u => allowed.includes(u)));
+				this.cascade('units');
+				if (!cmd.preset) this.load(this.current_filters());
+			}
+			done.push(cmd.all_units ? __('All units') : __('Units: {0}', [cmd.units.join(', ')]));
+		}
+		if (cmd.preset && !on_hc && click(`.pod-preset[data-p="${cmd.preset}"]:not(.pod-rpreset)`)) done.push($c.find(`.pod-preset[data-p="${cmd.preset}"]`).first().text());
+		if (cmd.fy || cmd.cmp_fy) {
+			if (cmd.fy && this.hc_state) { this.hc_state.fy = cmd.fy; this.hc_cmp_fy = null; done.push(__('Financial year {0}', [cmd.fy])); }
+			if (cmd.cmp_fy) { this.hc_cmp_fy = cmd.cmp_fy === 'last' ? null : cmd.cmp_fy; done.push(__('Compared with FY {0}', [cmd.cmp_fy === 'last' ? __('last year') : cmd.cmp_fy])); }
+			if (this.hc_ms) this.load_hc();     // the tab draws itself on first open; afterwards reload
+			if (cmd.cmp_fy) setTimeout(() => { const el = $c.find('#pod-hc-cmp-panel')[0]; if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 900);
+		}
+		if (cmd.card) {
+			const shown = this.voice_card(cmd.card, cmd.list);
+			done.push(shown || __('That card is not on the dashboard'));
+		}
+		if (cmd.refresh) { click(on_hc ? '#pod-hc-refresh' : '#pod-refresh'); done.push(__('Refreshing')); }
+		if (cmd.expand !== null) {
+			const want_closed = cmd.expand === 'collapse';
+			if (on_hc && this.hc && !!this.hc_closed.size !== want_closed) click('#pod-hc-apps-expand');
+			done.push(want_closed ? __('Collapsed all') : __('Expanded all'));
+		}
+		if (cmd.excel) {
+			const sel = !on_hc ? null : cmd.excel === 'compare' ? '#pod-hc-cmp-xlsx' : cmd.excel === 'plan' ? '#pod-hc-xlsx' : '#pod-hc-apps-xlsx';
+			if (sel && click(sel)) done.push(__('Downloading Excel'));
+			else done.push(__('Excel download is on the Headcount tab — say "open headcount" first'));
+		}
+		if (cmd.scroll) {
+			const el = $c.find(cmd.scroll === 'compare' ? '#pod-hc-cmp-panel' : '#pod-hc-apps-panel')[0];
+			if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); done.push(__('Scrolled')); }
+		}
+		this.voice_bubble(`<span class="pod-voice-ok">✓</span>${said}<span>${this.esc(done.join(' · '))}</span>`, 'is-ok', 4500);
+		return true;
+	}
+
+	// One top card of the Dashboard tab: show its cards below (same as clicking it), or its list.
+	// Returns what was done, or '' when the card isn't there.
+	voice_card(view, list) {
+		const d = (this.top_by_view || {})[view];
+		if (!d) return '';
+		if (list && view !== 'all') {
+			if (this.open_top) this.open_top(d.k, d.label, { units: d.units });
+			return __('Opened the {0} list', [d.label]);
+		}
+		if (view === 'all') {
+			if (list && this.open_top) { this.open_top(d.k, d.label, {}); return __('Opened the {0} list', [d.label]); }
+			this.view = 'none';
+		} else this.view = view;
+		const $el = this.$root.find('#pod-cards');
+		$el.find('.pod-kpi').each((_, k) => {
+			const on = !!this.top_by_view[this.view] && $(k).data('k') === this.top_by_view[this.view].k;
+			$(k).toggleClass('is-on', on);
+			if ($(k).is('[aria-pressed]')) $(k).attr('aria-pressed', String(on));
+		});
+		this.render_board();
+		this.count_up(this.$root.find('#pod-board'));
+		setTimeout(() => { const b = this.$root.find('#pod-board')[0]; if (b && this.view !== 'none') b.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
+		return view === 'all' ? __('All cards') : __('Showing {0}', [d.label]);
+	}
+
+	voice_ask(q) {
+		const $panel = this.$root.find('#pod-ai');
+		if ($panel.prop('hidden')) this.$root.find('#pod-ai-open').trigger('click');
+		if (q) {
+			this.$root.find('#pod-ai-q').val(q);
+			this.ai_send();
+		}
+	}
+
+	voice_help() {
+		const rows = [
+			[__('Open a tab'), __('"open headcount", "show analytics", "go to timeline", "hiring funnel", "dashboard", "guide"')],
+			[__('Units'), __('"show Field", "only Health and Grants", "open headcount for Field", "all units"')],
+			[__('Dates (Dashboard tabs)'), __('"this month", "last 30 days", "last 90 days", "this year", "all time"')],
+			[__('Headcount year'), __('"financial year 2024-25", "year 2025"')],
+			[__('Compare'), __('"compare with last year", "compare with 2023-24"')],
+			[__('Tables'), __('"collapse all", "expand all", "download Excel", "download comparison Excel", "download plan Excel"')],
+			[__('Dashboard cards'), __('"open total select", "show rejected", "in process", "offer process", "total joined", "new applicants", "total select list" (opens the names)')],
+			[__('Questions'), __('Anything else you say is sent to Ask AI, e.g. "how many test select in each unit", "ask which step rejects the most"')],
+			[__('Other'), __('"refresh", "open ask AI", "close"')]
+		];
+		frappe.msgprint({
+			title: __('Voice commands'),
+			wide: true,
+			message: `<p class="text-muted">${__('Click the mic and speak — your words appear in the box and run by themselves when you stop. Or type the command in the box and press Enter. You can join them: "open headcount for Field and compare with 2023-24". Indian English works best; Chrome or Edge only.')}</p>
+				<table class="table table-bordered" style="font-size:13px">${rows.map(([a, b]) => `<tr><td style="width:180px"><b>${a}</b></td><td>${b}</td></tr>`).join('')}</table>
+				<p class="text-muted" style="font-size:12px">${__('The browser turns your voice into text using its own speech service (Google for Chrome, Microsoft for Edge). Nothing you say is stored by this dashboard.')}</p>`
 		});
 	}
 
@@ -4718,7 +5399,7 @@ const POD_CSS = `
 .pod-src-chip b { color:var(--text); font-variant-numeric:tabular-nums; margin-left:2px; }
 .pod-src-chip.is-zero { color:var(--muted); border-style:dashed; }
 /* Ask AI side panel */
-.pod-ai { position:fixed; top:64px; right:16px; bottom:16px; width:min(440px, calc(100vw - 32px)); z-index:1030;
+.pod-ai { position:fixed; top:64px; right:16px; bottom:16px; width:min(500px, calc(100vw - 32px)); z-index:1030;
 	display:flex; flex-direction:column; background:var(--bg); border:1px solid var(--border); border-radius:10px;
 	box-shadow:0 8px 28px rgba(16,24,40,.16); }
 .pod-ai[hidden] { display:none; }
@@ -4735,8 +5416,12 @@ const POD_CSS = `
 .pod-ai-msg.is-pending { color:var(--muted); }
 .pod-ai-msg p { margin:0 0 6px; } .pod-ai-msg p:last-child { margin-bottom:0; }
 .pod-ai-msg ul, .pod-ai-msg ol { margin:0 0 6px; padding-left:18px; }
-.pod-ai-msg table { border-collapse:collapse; margin:6px 0; font-size:12px; width:100%; }
-.pod-ai-msg th, .pod-ai-msg td { border:1px solid var(--border); padding:4px 7px; text-align:left; }
+.pod-ai-msg.has-table { max-width:100%; width:100%; }
+.pod-ai-tbl { overflow-x:auto; margin:6px 0; }
+.pod-ai-msg table { border-collapse:collapse; margin:0; font-size:12px; width:auto; min-width:100%; font-variant-numeric:tabular-nums; }
+.pod-ai-msg th, .pod-ai-msg td { border:1px solid var(--border); padding:4px 8px; text-align:left; white-space:nowrap;
+	overflow-wrap:normal; word-break:normal; }
+.pod-ai-msg td.is-num, .pod-ai-msg th:not(:first-child) { text-align:right; }
 .pod-ai-msg th { background:var(--bg-soft); font-weight:600; }
 .pod-ai-used { margin-top:6px; padding-top:6px; border-top:1px dashed var(--border); font-size:11px; color:var(--muted); }
 .pod-ai-empty p { font-size:12.5px; color:var(--text-2); margin:0 0 10px; }
@@ -4886,6 +5571,71 @@ const POD_CSS = `
 .pod-hc-pend { color:#B7651B; }
 .pod-hc-done { color:#2F7D4F; font-weight:600; }
 .pod-hc-table tfoot td { font-weight:700; }
+/* Voice commands (2026-12-01): mic button at the right of the tab bar + a status line under it */
+.pod-tabbar { display:flex; align-items:flex-start; gap:12px; flex-wrap:wrap; }
+.pod-tabbar .pod-tabs { margin-bottom:14px; }
+.pod-voice-tools { display:inline-flex; align-items:center; gap:4px; padding:4px; background:var(--bg); border:1px solid var(--border);
+	border-radius:10px; box-shadow:var(--shadow); }
+.pod-voice-btn { display:inline-flex; align-items:center; gap:7px; border:0; border-radius:7px; padding:8px 16px; background:none;
+	font-size:14px; font-weight:650; color:var(--text-2); cursor:pointer; transition:background-color .15s ease, color .15s ease; }
+.pod-voice-btn:hover { background:var(--bg-soft); color:var(--text); }
+.pod-voice-btn.is-on { background:#B83232; color:#fff; }
+.pod-voice-btn.is-on svg { animation:pod-voice-pulse 1.1s ease-in-out infinite; }
+.pod-voice-btn.is-off { opacity:.55; }
+.pod-voice-help { width:28px; height:28px; border:1px solid var(--border); border-radius:50%; background:var(--bg); color:var(--muted);
+	font-size:13px; font-weight:700; cursor:pointer; margin-right:4px; }
+.pod-voice-help:hover { color:var(--text); background:var(--bg-soft); }
+.pod-voice-bubble { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin:-6px 0 14px; padding:9px 14px; font-size:13px;
+	color:var(--text); background:var(--bg); border:1px solid var(--border); border-left:3px solid #2C5F8A; border-radius:8px; box-shadow:var(--shadow); }
+.pod-voice-bubble.is-ok { border-left-color:#2F7D4F; }
+.pod-voice-bubble.is-warn { border-left-color:#B7651B; }
+.pod-voice-bubble[hidden] { display:none; }
+.pod-voice-heard { font-weight:600; }
+.pod-voice-bar { display:grid; grid-template-columns:minmax(160px, auto) 70px minmax(200px, 1fr) auto auto; align-items:center; gap:10px;
+	margin:-6px 0 14px; padding:8px 10px 8px 14px; background:var(--bg); border:1px solid var(--border); border-left:3px solid #B83232;
+	border-radius:8px; box-shadow:var(--shadow); }
+.pod-voice-bar[hidden] { display:none; }
+.pod-voice-bar[data-state="type"], .pod-voice-bar[data-state="idle"] { border-left-color:#2C5F8A; }
+.pod-voice-bar[data-state="warn"] { border-left-color:#B7651B; }
+.pod-voice-state { display:flex; align-items:center; gap:8px; font-size:12.5px; color:var(--text-2); min-width:0; }
+.pod-voice-bar[data-state="warn"] .pod-voice-state { color:#9A5414; }
+.pod-voice-meterbox { height:6px; border-radius:3px; background:var(--bg-soft); border:1px solid var(--border-soft); overflow:hidden; }
+.pod-voice-meterbox i { display:block; height:100%; width:0; background:#2F7D4F; transition:width .08s linear; }
+.pod-voice-bar input { height:34px; border:1px solid var(--border); border-radius:8px; padding:0 12px; font-size:14px; color:var(--text);
+	background:var(--bg); min-width:0; }
+.pod-voice-bar input:focus { outline:none; border-color:#2C5F8A; box-shadow:0 0 0 3px color-mix(in srgb, #2C5F8A 18%, transparent); }
+@container podpane (max-width: 760px) { .pod-voice-bar { grid-template-columns:minmax(0,1fr) auto auto; }
+	.pod-voice-state { grid-column:1 / -1; } .pod-voice-meterbox { display:none; } }
+@media (max-width: 760px) { .pod-voice-bar { grid-template-columns:minmax(0,1fr) auto auto; }
+	.pod-voice-state { grid-column:1 / -1; } .pod-voice-meterbox { display:none; } }
+.pod-voice-ok { color:#2F7D4F; font-weight:700; }
+.pod-voice-dot { width:9px; height:9px; border-radius:50%; background:#B83232; animation:pod-voice-pulse 1.1s ease-in-out infinite; }
+@keyframes pod-voice-pulse { 0%, 100% { opacity:1; } 50% { opacity:.35; } }
+@media (prefers-reduced-motion: reduce) { .pod-voice-btn.is-on svg, .pod-voice-dot { animation:none; } }
+/* This year vs last year (2026-12-01): FY older | FY newer | Change per column group */
+#pod-hc-cmp-panel { margin:0 0 16px; }
+.pod-hc-cmp-pick { display:inline-flex; align-items:center; gap:8px; margin:0; font-size:12px; font-weight:600; color:var(--text-2); white-space:nowrap; }
+.pod-hc-cmp-pick .pod-hc-fy { width:auto; min-width:150px; height:28px; }
+.pod-hc-cmp-i b em { margin-left:6px; font-style:normal; font-size:11px; font-weight:500; color:var(--muted); }
+.pod-hc-cmp-line { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; font-size:11.5px; }
+.pod-hc-cmp-line .pod-muted { font-size:11.5px; font-weight:500; letter-spacing:0; text-transform:none; }
+.pod-hc-chg { font-weight:600; color:var(--text-2); white-space:nowrap; font-variant-numeric:tabular-nums; }
+.pod-hc-chg small { margin-left:4px; font-size:10.5px; font-weight:500; opacity:.85; }
+.pod-hc-chg.is-good { color:#2F7D4F; }
+.pod-hc-chg.is-bad { color:#B83232; }
+.pod-hc-chg.is-flat { color:var(--muted); font-weight:400; }
+.pod-hc-cmp-note { padding:8px 16px; font-size:12px; color:var(--text-2); background:var(--bg-soft); border-bottom:1px solid var(--border-soft); }
+.pod-hc-cmp-note a { margin-left:6px; font-weight:600; color:var(--link); cursor:pointer; }
+.pod-hc-apps.pod-hc-cmp { min-width:1500px; }
+.pod-hc-cmp col.pod-hc-c-name { width:15%; }
+.pod-hc-cmp th.pod-hc-cmp-g, .pod-hc-cmp td.pod-hc-cmp-g { border-left:1px solid var(--border); }
+.pod-hc-cmp thead th.pod-hc-cmp-g { border-left-color:rgba(255,255,255,.22); }
+.pod-hc-cmp td.pod-hc-pendcell { border-left:0; }
+.pod-hc-cmp td.pod-hc-pendcell.pod-hc-cmp-g { border-left:1px solid var(--border); }
+.pod-hc-cmp td.pod-hc-chgcell { font-size:12px; white-space:normal; overflow:visible; text-overflow:clip; max-width:none; line-height:1.25; }
+.pod-hc-cmp td.pod-hc-chgcell .pod-hc-chg small { display:block; margin:1px 0 0; }
+.pod-hc-cmp th.pod-hc-chgcell { opacity:.85; }
+.pod-hc-cmp td.pod-hc-note.pod-hc-cmp-g { border-left:1px solid var(--border); }
 @container podpane (max-width: 1000px) { .pod-hc-grid { grid-template-columns:minmax(0,1fr); } .pod-hc-filters .pod-filter-row { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 @container podpane (max-width: 560px) { .pod-hc-bar { grid-template-columns:minmax(0,1fr) 120px; } .pod-hc-track { grid-column:1 / -1; grid-row:2; } .pod-hc-filters .pod-filter-row { grid-template-columns:minmax(0,1fr); } }
 @media (prefers-reduced-motion: reduce) { .pod-hc-caret, .pod-hc-dept.is-flash td { transition:none; } }

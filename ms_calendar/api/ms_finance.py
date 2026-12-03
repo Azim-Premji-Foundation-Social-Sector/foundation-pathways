@@ -492,8 +492,14 @@ def print_format_for(doctype):
 
 def _invite_attachments(schedule, registration):
 	"""[(label, file url)] for the panel invite: resume, registration form,
-	and for Round 2 the Round 1 feedback + the filled Application Form."""
+	and for Round 2 the Round 1 feedback + the filled Application Form.
+	The Fellowship's last round (Functional, or a Final Round if one is
+	scheduled) also gets the Self Declaration PDF."""
+	from ms_calendar.api.self_declaration import ERF, attach_url
+
 	files = [("Resume", registration.resume), ("Registration form", _application_pdf_url(registration))]
+	if schedule.interview_round in ("Functional Round", "Final Round"):
+		files.append(("Self declaration", attach_url(ERF, registration.name)))
 	if schedule.interview_round == "Functional Round":
 		files.append((
 			"Round 1 feedback",

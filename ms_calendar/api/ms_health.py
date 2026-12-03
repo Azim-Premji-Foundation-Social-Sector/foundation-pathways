@@ -218,14 +218,15 @@ def _health_feedback_url(interview_round, application_id, applicants_name, role=
     )
 
 
-def _document_attachment_paths(application_id):
+def _document_attachment_paths(application_id, schedule_name=None, role=None):
     """Real file URLs for the applicant's own Resume, Application form,
     and combined Feedback PDF — passed to _attach_files_to_event() so
     these are attached to the calendar invite as real files an
     interviewer can open directly, instead of "Click here" links that
     used to point at the same three documents. (The fourth Documents
     line, "Feedback form to share your views", stays a link — it's a
-    live web form to fill in, not a document that exists as a file.)"""
+    live web form to fill in, not a document that exists as a file.)
+    The Final Round invite also gets the Self Declaration PDF."""
     if not application_id:
         return []
     doctype = _application_doctype()
@@ -238,10 +239,31 @@ def _document_attachment_paths(application_id):
         )
         if f
     ]
-    if not fields:
+    paths = []
+    if fields:
+        values = frappe.db.get_value(doctype, application_id, fields, as_dict=True) or {}
+        paths = [v for v in values.values() if v]
+    return paths + _health_final_round_paths(doctype, application_id, schedule_name, role)
+
+
+def _health_final_round_paths(doctype, application_id, schedule_name=None, role=None):
+    """[Self Declaration PDF url] when this is the applicant's last Health
+    round (self_declaration.is_final_round), else []."""
+    from ms_calendar.api.self_declaration import final_round_attachments
+
+    try:
+        interview_round = (
+            frappe.db.get_value("Health Interview Schedule", schedule_name, "interview_round")
+            if schedule_name
+            else None
+        ) or frappe.db.get_value(doctype, application_id, "application_status")
+        return final_round_attachments(doctype, application_id, interview_round, role)
+    except Exception:
+        frappe.log_error(
+            title="Health Self Declaration attach failed",
+            message=f"{schedule_name} / {application_id}\n\n{frappe.get_traceback()}"[:4000],
+        )
         return []
-    values = frappe.db.get_value(doctype, application_id, fields, as_dict=True) or {}
-    return [v for v in values.values() if v]
 
 
 def _new_feedback_link_html(interview_round, application_id, applicants_name, role=None, panel_emails=None):
@@ -966,7 +988,7 @@ def create_interview_event(
     )
 
     # -------- ATTACH FILES --------
-    extra_paths = _document_attachment_paths(application_id)
+    extra_paths = _document_attachment_paths(application_id, name, Applicants_Role)
     _attach_files_to_event(
         headers, Organizer_email, event_id, attachment_paths, extra_paths, new_event=True
     )
@@ -1273,7 +1295,7 @@ def update_interview_event(
         Organizer_email,
         doc.event_id,
         attachment_paths,
-        _document_attachment_paths(application_id),
+        _document_attachment_paths(application_id, name, Applicants_Role),
     )
 
     # Interview Mode can be changed via "Modify The Schedule" (e.g. Offline
@@ -2296,6 +2318,10 @@ def _send_feedback_submitted_email_job(doctype, docname):
 
 
 def _send_feedback_submitted_email(feedback_doc):
+    # 2026-12-03: the user asked to stop this panel email in every unit
+    # (one email to the whole panel each time someone submits feedback).
+    # Pending-feedback reminders still go to those who haven't submitted.
+    return
     from frappe.core.doctype.communication.email import _make as make_communication
 
     if not feedback_doc.get("applicant_id"):

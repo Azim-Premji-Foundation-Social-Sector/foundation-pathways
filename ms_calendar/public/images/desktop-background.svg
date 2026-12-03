@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F4F8FA"/>
+      <stop offset="0.55" stop-color="#E9F1F4"/>
+      <stop offset="1" stop-color="#DCE9EE"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FBEFD6" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#FBEFD6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="900" fill="url(#sky)"/>
+  <circle cx="1290" cy="190" r="230" fill="url(#sun)"/>
+  <!-- far hills -->
+  <path d="M0 640 C 180 590 330 600 480 625 C 650 655 780 590 960 585 C 1140 580 1260 640 1420 630 C 1500 625 1560 610 1600 600 L1600 900 L0 900 Z" fill="#D2E2E8"/>
+  <!-- middle hills -->
+  <path d="M0 705 C 160 670 300 690 450 712 C 620 738 760 680 930 672 C 1110 664 1240 720 1400 712 C 1490 708 1560 695 1600 688 L1600 900 L0 900 Z" fill="#BDD4DC"/>
+  <!-- near hills -->
+  <path d="M0 775 C 200 740 380 768 560 785 C 740 802 900 752 1080 748 C 1260 744 1420 790 1600 772 L1600 900 L0 900 Z" fill="#A5C4CE"/>
+  <!-- foreground -->
+  <path d="M0 840 C 260 812 520 836 800 846 C 1080 856 1340 820 1600 832 L1600 900 L0 900 Z" fill="#8FB3BF"/>
+</svg>
