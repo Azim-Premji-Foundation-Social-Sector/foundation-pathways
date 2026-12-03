@@ -286,7 +286,7 @@ def get_schedule_free_slots(interviewer_emails, interview_date):
     return result
 
 
-import frappe, requests, uuid
+import uuid  # frappe + requests are already imported at the top
 
 
 @frappe.whitelist()
@@ -4534,6 +4534,260 @@ def _fov_get_col(role, department):
     return None
 
 
+# ── Field Over all Dashboard data (server side) ──────────────────────────────
+# The page used to download every Field Registration Form record (~1.4 lakh,
+# 30+ fields each) into the browser and count there — far too slow on live.
+# Now the server counts: _fov_base() reads only the few fields needed and
+# classifies each record once (state / RP-ST-HL-LH column / pipeline row),
+# cached 60 s per user + date range, so filter changes are instant. The
+# page gets counts only; candidate rows are fetched on click.
+
+_FOV_FILTER_IDX = {"state": 2, "district": 6, "source": 7, "role": 8, "department": 9, "location": 10}
+_FOV_ROW_FIELDS = [
+    "name", "full_name_aadhaar", "application_status", "role", "department",
+    "location", "job_title", "native_state", "native_district", "opportunity",
+    "email_address", "phone_number", "alternate_no", "gender", "dob", "age",
+    "highest_education", "teaching_degrees", "teaching_year", "teachingexp_month",
+    "health_expyear", "health_expmonth", "languages_known", "written_subject",
+    "test_location", "apf_associated", "former_employee",
+    "reasons_for_shortlist", "reasons_for_reject", "hold_reason", "blocklist_reason",
+    "date_of_applied", "application_date", "creation",
+]
+_FOV_HEADERS = [
+    "ID", "Full Name", "Status", "Role", "Department",
+    "Job State", "Job Location", "Native State", "Native District", "Source",
+    "Email", "Phone", "Alt Phone", "Gender", "DOB", "Age",
+    "Education", "Teaching Degree", "Teaching Exp (Yr)", "Teaching Exp (Mo)",
+    "Health Exp (Yr)", "Health Exp (Mo)", "Languages", "Written Subject",
+    "Test Location", "APF Associated", "Former Employee",
+    "Shortlist Reason", "Reject Reason", "Hold Reason", "Blocklist Reason", "Applied On",
+]
+
+
+def _fov_list(val):
+    """A filter value as a list: JSON array (the page's multiselects) or a
+    comma-separated string; blanks dropped so empty = no filter."""
+    import json as _json
+    if not val:
+        return []
+    if isinstance(val, (list, tuple)):
+        return [str(v).strip() for v in val if str(v).strip()]
+    val = str(val).strip()
+    if val.startswith("["):
+        try:
+            return [str(v).strip() for v in _json.loads(val) if str(v).strip()]
+        except Exception:
+            pass
+    return [v.strip() for v in val.split(",") if v.strip()]
+
+
+def _fov_applied(r):
+    # Date of Applied, else Application Date, else creation — used for the
+    # carried-forward / this-FY split (not for the From/To filter).
+    d = r.get("date_of_applied") or r.get("application_date") or r.get("creation")
+    return str(d)[:10] if d else ""
+
+
+def _fov_date_filters(from_date, to_date):
+    # From/To = the Application Date field only (user request 2026-12-03).
+    f = [["docstatus", "!=", 2]]
+    if from_date:
+        f.append(["application_date", ">=", from_date + " 00:00:00"])
+    if to_date:
+        f.append(["application_date", "<=", to_date + " 23:59:59.999999"])
+    return f
+
+
+def _fov_base(from_date=None, to_date=None):
+    """Every record in the date range as a compact tuple:
+    (name, status, state, col, row_key, applied, district, source, role,
+    department, location). Read through frappe.get_list, so the user's own
+    permissions still apply. Cached 60 s per user + date range."""
+    from ms_calendar.api import reports as _rpt
+
+    key = "fov_base|{0}|{1}|{2}".format(frappe.session.user, from_date or "", to_date or "")
+    cached = frappe.cache().get_value(key)
+    if cached is not None:
+        return cached
+
+    rows = frappe.get_list(
+        "Field Registration Form",
+        fields=["name", "application_status", "role", "department", "location", "job_title",
+                "native_district", "opportunity", "date_of_applied", "application_date", "creation"],
+        filters=_fov_date_filters(from_date, to_date),
+        limit_page_length=0,
+        order_by="creation asc",
+    )
+    jo = _rpt._job_opening_locations()
+    to_key, in_round = _rpt.pipeline_status_map()
+    # rounds are Scheduled / Select / Reject only now, so interview dates
+    # aren't needed to place a candidate (pipeline_row_key ignores them)
+    fis = {}
+    today_str = frappe.utils.today()
+    state_cache = {}
+    out = []
+    for r in rows:
+        loc_key = (r.location, r.job_title)
+        if loc_key not in state_cache:
+            state_cache[loc_key] = _rpt.job_state(r.location, jo.get(r.job_title))
+        out.append((
+            r.name,
+            r.application_status or "Unknown",
+            state_cache[loc_key],
+            _fov_get_col(r.role or "", r.department or ""),
+            _rpt.pipeline_row_key(r.application_status, r.name, to_key, in_round, fis, today_str),
+            _fov_applied(r),
+            (r.native_district or "").strip(),
+            (r.opportunity or "").strip(),
+            (r.role or "").strip(),
+            (r.department or "").strip(),
+            (r.location or "").strip(),
+        ))
+    frappe.cache().set_value(key, out, expires_in_sec=60)
+    return out
+
+
+def _fov_filtered(base, filters):
+    """Apply the page's multiselect filters (state, district, source, role,
+    department, location) to _fov_base() tuples."""
+    checks = [(_FOV_FILTER_IDX[k], set(v)) for k, v in filters.items() if v]
+    if not checks:
+        return base
+    return [t for t in base if all(t[i] in vals for i, vals in checks)]
+
+
+def _fov_fy_start():
+    d = frappe.utils.getdate(frappe.utils.today())
+    return "{0}-04-01".format(d.year if d.month >= 4 else d.year - 1)
+
+
+def _fov_aggregate(recs):
+    """{states, data[state|"Grand Total"][RP/ST/HL/LH][row_key]: count} —
+    the same numbers the page table and the Excel download show."""
+    from ms_calendar.api import reports as _rpt
+
+    all_keys = [row["key"] for st in _rpt.pipeline_stages() for row in st["rows"]]
+    fy = _fov_fy_start()
+    states = sorted(set(t[2] for t in recs if t[3]))
+    data = {e: {c: {k: 0 for k in all_keys} for c in DATA_COLS} for e in states + ["Grand Total"]}
+    for t in recs:
+        col = t[3]
+        if not col:
+            continue
+        for e in (t[2], "Grand Total"):
+            cell = data[e][col]
+            cell["total"] += 1
+            cell["carried_forward" if t[5] < fy else "received_this_year"] += 1
+            cell[t[4]] = cell.get(t[4], 0) + 1
+    return states, data
+
+
+def _fov_filter_args(state, district, source, role, department, location):
+    return {
+        "state": _fov_list(state), "district": _fov_list(district), "source": _fov_list(source),
+        "role": _fov_list(role), "department": _fov_list(department), "location": _fov_list(location),
+    }
+
+
+@frappe.whitelist()
+def get_field_overall_data(from_date=None, to_date=None, state=None, district=None, source=None,
+                           role=None, department=None, location=None):
+    """Everything the Field Over all Dashboard draws, as counts only: table
+    rows (stages), per-state numbers, status cards (in Application Status
+    drop-down order) and the filter drop-down options for the date range."""
+    from ms_calendar.api import reports as _rpt
+
+    frappe.has_permission("Field Registration Form", "read", throw=True)
+    base = _fov_base(from_date, to_date)
+    recs = _fov_filtered(base, _fov_filter_args(state, district, source, role, department, location))
+    states, data = _fov_aggregate(recs)
+
+    # status cards — same order as the table rows (the recruiter's Field
+    # Dashboard sheet), then drop-down order within a row, then biggest first
+    stages = _rpt.pipeline_stages()
+    row_pos = {}
+    for st in stages:
+        for row in st["rows"]:
+            row_pos.setdefault(row["key"], len(row_pos))
+    counts, status_row = {}, {}
+    for t in recs:
+        counts[t[1]] = counts.get(t[1], 0) + 1
+        status_row.setdefault(t[1], t[4])
+    df = frappe.get_meta("Field Registration Form").get_field("application_status")
+    order = {}
+    for i, o in enumerate((df.options or "").split("\n") if df else []):
+        o = o.strip()
+        if o and o not in order:
+            order[o] = i
+    if "Test Process" in order:  # sheet says "Test Initiated / Test Process"
+        order["Test Initiated"] = order["Test Process"] - 0.5
+    summary = sorted(counts.items(), key=lambda kv: (
+        row_pos.get(status_row.get(kv[0]), 10 ** 6), order.get(kv[0], 10 ** 6), -kv[1]))
+
+    options = {k: sorted(set(t[i] for t in base if t[i])) for k, i in _FOV_FILTER_IDX.items()}
+    return {
+        "stages": stages,
+        "states": states,
+        "data": data,
+        "summary": summary,
+        "total": len(recs),
+        "options": options,
+    }
+
+
+@frappe.whitelist()
+def get_field_overall_records(from_date=None, to_date=None, state=None, district=None, source=None,
+                              role=None, department=None, location=None,
+                              cell_state=None, cell_col=None, rowkey=None, status=None):
+    """Candidate rows behind one number on the dashboard: a table cell
+    (cell_state / cell_col / rowkey) or a status card (status; none = all)."""
+    frappe.has_permission("Field Registration Form", "read", throw=True)
+    base = _fov_base(from_date, to_date)
+    recs = _fov_filtered(base, _fov_filter_args(state, district, source, role, department, location))
+
+    if rowkey:
+        fy = _fov_fy_start()
+
+        def keep(t):
+            if cell_state and cell_state != "Grand Total" and t[2] != cell_state:
+                return False
+            if not t[3]:
+                return False
+            if cell_col and cell_col != "Total" and t[3] != cell_col:
+                return False
+            if rowkey == "total":
+                return True
+            if rowkey == "carried_forward":
+                return t[5] < fy
+            if rowkey == "received_this_year":
+                return t[5] >= fy
+            return t[4] == rowkey
+
+        recs = [t for t in recs if keep(t)]
+    elif status:
+        recs = [t for t in recs if t[1] == status]
+
+    info = {t[0]: t for t in recs}
+    names = list(info)
+    rows = []
+    for i in range(0, len(names), 5000):
+        for r in frappe.get_list("Field Registration Form", fields=_FOV_ROW_FIELDS,
+                                 filters=[["name", "in", names[i:i + 5000]]], limit_page_length=0,
+                                 order_by="creation asc"):
+            t = info[r.name]
+            rows.append([
+                r.name, r.full_name_aadhaar, r.application_status, r.role, r.department,
+                t[2], r.location, r.native_state, r.native_district, r.opportunity,
+                r.email_address, r.phone_number, r.alternate_no, r.gender, r.dob, r.age,
+                r.highest_education, r.teaching_degrees, r.teaching_year, r.teachingexp_month,
+                r.health_expyear, r.health_expmonth, r.languages_known, r.written_subject,
+                r.test_location, r.apf_associated, r.former_employee,
+                r.reasons_for_shortlist, r.reasons_for_reject, r.hold_reason, r.blocklist_reason,
+                t[5],
+            ])
+    return {"headers": _FOV_HEADERS, "rows": rows}
+
+
 @frappe.whitelist()
 def download_field_overall_excel(
     from_date=None,
@@ -4546,129 +4800,22 @@ def download_field_overall_excel(
     location=None,
 ):
     from datetime import date as date_cls
-    import json as _json
     import openpyxl
     from openpyxl.styles import PatternFill, Font, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
 
-    def _as_list(val):
-        # Each filter arrives either as a JSON array (multiselect on the
-        # dashboard sends JSON.stringify([...])) or a plain comma-separated
-        # string (manual/API callers) — normalize both to a list, dropping
-        # blanks so an empty selection behaves like "no filter".
-        if not val:
-            return []
-        if isinstance(val, list):
-            return [str(v).strip() for v in val if str(v).strip()]
-        val = str(val).strip()
-        if val.startswith("["):
-            try:
-                return [str(v).strip() for v in _json.loads(val) if str(v).strip()]
-            except Exception:
-                pass
-        return [v.strip() for v in val.split(",") if v.strip()]
-
-    state_list = _as_list(state)
-    district_list = _as_list(district)
-    source_list = _as_list(source)
-    role_list = _as_list(role)
-    department_list = _as_list(department)
-    location_list = _as_list(location)
-
-    # ── Query ──
-    # NOTE: this used to query `tabField Registration Form1` — a leftover
-    # duplicate doctype with a single test record — instead of the real
-    # `tabField Registration Form` table (120,175 records on production).
-    # Because that table exists, the query never raised, so the except
-    # fallback below (which had the right table but silently dropped the
-    # from/to date filters) never ran either. Every export came back
-    # almost empty. Fixed to query the real table directly, with filters.
-    #
-    # The dashboard page also lets the user filter by state/district/source/
-    # role/department/location (native_district / opportunity), but the
-    # download button used to ignore all of them and just re-derive its own
-    # unfiltered totals — so the exported file never matched what was on
-    # screen. Now applies the same filters the page is currently showing,
-    # each accepting multiple values (multiselect) via IN (...).
-    conditions = ["docstatus != 2"]
-    params = {}
-
-    def _add_in(field, values, key):
-        if not values:
-            return
-        placeholders = []
-        for i, v in enumerate(values):
-            pkey = "{0}_{1}".format(key, i)
-            placeholders.append("%({0})s".format(pkey))
-            params[pkey] = v
-        conditions.append("{0} IN ({1})".format(field, ", ".join(placeholders)))
-
-    # Applied date (Date of Applied, else Application Date, else creation),
-    # same as the page — bulk imports carry a recent creation date for old
-    # applications, so creation alone pulled them all in.
-    applied_sql = "COALESCE(date_of_applied, DATE(application_date), DATE(creation))"
-    if from_date:
-        conditions.append(applied_sql + " >= %(fd)s")
-        params["fd"] = from_date
-    if to_date:
-        conditions.append(applied_sql + " <= %(td)s")
-        params["td"] = to_date
-    _add_in("native_district", district_list, "district")
-    _add_in("opportunity", source_list, "source")
-    _add_in("role", role_list, "role")
-    _add_in("department", department_list, "department")
-    _add_in("location", location_list, "location")
-
-    records = frappe.db.sql(
-        """
-        SELECT name, role, department, location, job_title, application_status,
-               {applied} AS applied
-        FROM `tabField Registration Form`
-        WHERE {conditions}
-        """.format(
-            applied=applied_sql, conditions=" AND ".join(conditions)
-        ),
-        params,
-        as_dict=True,
+    # Same counts as the page (get_field_overall_data): one shared reader +
+    # classifier, so the file always matches what's on screen.
+    frappe.has_permission("Field Registration Form", "read", throw=True)
+    recs = _fov_filtered(
+        _fov_base(from_date, to_date),
+        _fov_filter_args(state, district, source, role, department, location),
     )
-
+    states, data = _fov_aggregate(recs)
     from ms_calendar.api import reports as _rpt
 
-    jo = _rpt._job_opening_locations()
-    for r in records:
-        r["state"] = _rpt.job_state(r.get("location"), jo.get(r.get("job_title")))
-    # state filter = job opening state, same as getRecState() on the page
-    if state_list:
-        records = [r for r in records if r["state"] in state_list]
-
     stages = _rpt.pipeline_stages()
-    all_keys = [row["key"] for st in stages for row in st["rows"]]
-    to_key, in_round = _rpt.pipeline_status_map()
-    fis = _rpt.interview_dates_by_candidate()
-    today_str = frappe.utils.today()
-    d = date_cls.today()
-    fy_start = date_cls(d.year if d.month >= 4 else d.year - 1, 4, 1)
-
-    states = sorted(set(r["state"] for r in records))
     all_entries = states + ["Grand Total"]
-    data = {
-        e: {c: {k: 0 for k in all_keys} for c in DATA_COLS} for e in all_entries
-    }
-
-    for rec in records:
-        col = _fov_get_col(rec.get("role") or "", rec.get("department") or "")
-        if not col:
-            continue
-        sk = _rpt.pipeline_row_key(
-            rec.get("application_status"), rec["name"], to_key, in_round, fis, today_str
-        )
-        for entry in [rec["state"], "Grand Total"]:
-            data[entry][col]["total"] += 1
-            if rec.get("applied") and rec["applied"] < fy_start:
-                data[entry][col]["carried_forward"] += 1
-            else:
-                data[entry][col]["received_this_year"] += 1
-            data[entry][col][sk] += 1
 
     # ── Build Excel ──
     wb = openpyxl.Workbook()

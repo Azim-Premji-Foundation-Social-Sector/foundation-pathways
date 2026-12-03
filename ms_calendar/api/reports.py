@@ -44,7 +44,7 @@ STF_COLS = [
 	("CV Screening Pending", "cv_pending", ["New Applicant", "Pending", "Correction Pending", "Pending for Correction", "PI Edited"]),
 	("CV Rejected", "cv_rejected", ["CV Reject", "Rejected", "Not Selected", "Duplicated", "Blacklisted", "Blocklisted", "Blocklist"]),
 	("On Hold", "on_hold", ["On Hold", "Test Hold"]),
-	("Admit Card Sent", "admit_card_sent", ["Test Process", "Admit Card Sent"]),
+	("Test Initiated", "admit_card_sent", ["Test Initiated", "Test Process", "Admit Card Sent"]),
 	("Test Select", "assessment_pass", ["Test Select", "Assessment Passed"]),
 	("Test Reject", "assessment_fail", ["Test Reject", "Assessment Failed"]),
 	("Recruiter Round Scheduled", "rr_sched", ["Recruiter Round", "Recruiter Round Scheduled", "Recruiter Round-Interview Scheduled"]),
@@ -538,11 +538,14 @@ _STATUS_ROW = {
 	"Test Initiated": "test_process", "Test Process": "test_process",
 	"Test Select": "test_select", "Test Reject": "test_reject", "Test Hold": "test_hold",
 	"No Show": "test_no_show", "Test No Show": "test_no_show",
+	"Written Test No Show": "test_written_no_show", "Pending for Correction": "test_correction",
+	"Calibration Process Scheduled": "calibration_process",
+	"Pre-join Form": "o_pre_joining", "Pre-join Pending": "o_pre_joining",
 	"Interview No Show": "interview_no_show", "Interview-No Show": "interview_no_show",
 	"Calibration Process": "calibration_process", "Calibration Select": "calibration_select",
 	"Calibration Reject": "calibration_reject",
 	"Not Selected": "not_selected", "Blocklisted": "blocklisted", "Blocklist": "blocklisted",
-	"Duplicated": "duplicated", "Pending for Correction": "correction_pending",
+	"Duplicated": "duplicated",
 	"Correction Pending": "correction_pending", "PI Edited": "pi_edited",
 	"Selected": "o_joined",
 	"Talent Pool": "talent_pool",
@@ -558,56 +561,92 @@ _OFFER_ROWS = [
 
 def pipeline_stages():
 	"""Pipeline report rows, in workflow order: [{stage, rows: [{label, key,
-	total?}]}]. Each interview round has Select / Reject plus three rows for
-	candidates still in it: Scheduled (interview date today or later),
-	Feedback Pending (interview held, no result yet) and Pending (no
-	interview scheduled yet) — see pipeline_row_key()."""
+	total?}]}]. Each interview round has Scheduled (still in the round),
+	Select and Reject — see pipeline_row_key()."""
 	stages = [
 		{"stage": "Applications", "rows": [
 			{"label": "Carried forward (applied before 1 April this FY)", "key": "carried_forward"},
 			{"label": "Received from 1 April this FY", "key": "received_this_year"},
 			{"label": "Total Applications", "key": "total", "total": True},
 		]},
+		# Stage / row order = the recruiter's Field Dashboard layout
+		# (handwritten sheet, 2026-12-03).
 		{"stage": "CV Screening", "rows": [
+			{"label": "New Applicant", "key": "cv_pending"},
 			{"label": "CV Shortlist", "key": "cv_shortlist"},
 			{"label": "CV Reject", "key": "cv_reject"},
-			{"label": "New Applicant (Pending)", "key": "cv_pending"},
 			{"label": "On Hold", "key": "cv_hold"},
 		]},
 		{"stage": "Written Test", "rows": [
-			{"label": "Test Initiated / In Process", "key": "test_process"},
+			{"label": "Test Initiated / Test Process", "key": "test_process"},
 			{"label": "Test Select", "key": "test_select"},
 			{"label": "Test Reject", "key": "test_reject"},
 			{"label": "Test Hold", "key": "test_hold"},
+			{"label": "Pending for Correction", "key": "test_correction"},
 			{"label": "No Show", "key": "test_no_show"},
+			{"label": "Written Test No Show", "key": "test_written_no_show"},
 		]},
 	]
+	# Every interview round (Recruiter / Functional … Leader Round-3):
+	# Scheduled, Select, Reject. "Scheduled" = everyone still in the round.
 	for name, sel, rej, _rank in WORKFLOW_ROUNDS:
 		k = _slug(name)
 		stages.append({"stage": name, "rows": [
+			{"label": "Scheduled", "key": k + "_scheduled"},
 			{"label": sel, "key": k + "_select"},
 			{"label": rej, "key": k + "_reject"},
-			{"label": "Scheduled", "key": k + "_scheduled"},
-			{"label": "Feedback Pending", "key": k + "_feedback"},
-			{"label": "Pending (not scheduled)", "key": k + "_pending"},
 		]})
+
+	def _o(label, status=None):
+		return {"label": label, "key": "o_" + _slug(status or label)}
+
 	stages += [
 		{"stage": "Interview No Show", "rows": [{"label": "Interview No Show", "key": "interview_no_show"}]},
-		{"stage": "Calibration", "rows": [
+		{"stage": "Calibration Process", "rows": [
 			{"label": "Calibration Process", "key": "calibration_process"},
 			{"label": "Calibration Select", "key": "calibration_select"},
 			{"label": "Calibration Reject", "key": "calibration_reject"},
 		]},
-		{"stage": "Offer & Joining", "rows": [{"label": s, "key": "o_" + _slug(s)} for s in _OFFER_ROWS]},
-		{"stage": "Closed / Other", "rows": [
-			{"label": "Not Selected", "key": "not_selected"},
-			{"label": "Blocklisted", "key": "blocklisted"},
+		{"stage": "DC & Fitment", "rows": [
+			_o("Document Collection"),
+			_o("Document Verification Pass"),
+			_o("Document Verification Fail"),
+			_o("Fitment Stage"),
+			_o("Fitment Reject"),
+		]},
+		# The last three statuses aren't on the sheet; kept at the end so
+		# the rows still add up to Total.
+		{"stage": "Offer & Compensation", "rows": [
+			_o("To be Offered", "Offer"),
+			_o("Compensation Approved"),
+			_o("Offer Accepted"),
+			_o("Offer Declined"),
+			_o("Offer Revoked"),
+			_o("Addendum Accepted"),
+			_o("Addendum Declined"),
+			_o("Compensation Due"),
+			_o("Offer Sent"),
+			_o("Offer Not Sent"),
+		]},
+		{"stage": "Onboarding & IT Team", "rows": [
+			_o("Pre joining"),
+			_o("Joined"),
+			_o("Not Joined"),
+			_o("ERP ID Created"),
+			_o("ERP ID Not Created"),
+			_o("IT Team"),
+			_o("IT Email Sent"),
+			_o("IT Email Not Sent"),
+		]},
+		{"stage": "Others Process", "rows": [
 			{"label": "Duplicated", "key": "duplicated"},
+			{"label": "Not Selected", "key": "not_selected"},
 			{"label": "Correction Pending", "key": "correction_pending"},
 			{"label": "PI Edited", "key": "pi_edited"},
-			{"label": "Talent Pool", "key": "talent_pool"},
-			{"label": "Other / Blank status", "key": "other"},
+			{"label": "Other / Blank status (e.g. Application Withdrawn)", "key": "other"},
 		]},
+		{"stage": "Talent Pool", "rows": [{"label": "Talent Pool", "key": "talent_pool"}]},
+		{"stage": "Blocklisted", "rows": [{"label": "Blocklisted", "key": "blocklisted"}]},
 	]
 	return stages
 
@@ -667,16 +706,10 @@ def pipeline_row_key(status, app_id, to_key, in_round, fis, today_str):
 	rnd = in_round.get(status)
 	if not rnd:
 		return "other"
-	dates = fis.get(app_id) or {}
-	d = dates.get(rnd)
-	if not d:
-		# EC / Subject / Technical / Functional are alternatives — an
-		# interview booked under a sibling name still counts.
-		d = max((v for k, v in dates.items() if ROUND_RANK.get(k) == ROUND_RANK[rnd]), default=None)
-	k = _slug(rnd)
-	if not d:
-		return k + "_pending"
-	return k + ("_scheduled" if d >= today_str else "_feedback")
+	# Everyone still in a round counts as that round's "Scheduled" row
+	# (2026-12-03: rounds show Scheduled / Select / Reject only — the old
+	# Feedback Pending / Pending split by interview date was dropped).
+	return _slug(rnd) + "_scheduled"
 
 
 @frappe.whitelist()
