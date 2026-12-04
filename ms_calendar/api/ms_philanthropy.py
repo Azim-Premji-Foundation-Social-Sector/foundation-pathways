@@ -1067,7 +1067,6 @@ def _candidate_invite_body(
     """
 
 
-@frappe.whitelist()
 def _phil_final_round_paths(schedule_name, application_id):
     """[Self Declaration PDF url] when this schedule is the Final Round,
     else []. The round is the schedule's interview_round (fetched from the
@@ -1089,6 +1088,7 @@ def _phil_final_round_paths(schedule_name, application_id):
         return []
 
 
+@frappe.whitelist()
 def create_interview_event(
     start_datetime,
     end_datetime,
