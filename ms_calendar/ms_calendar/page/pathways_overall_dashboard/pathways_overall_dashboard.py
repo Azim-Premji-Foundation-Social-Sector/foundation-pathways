@@ -127,6 +127,7 @@ PROGRAMS = [
         "app_date": "application_date",
         "app": None,
         "gender": "gender", "source": "opportunity",
+        "source_alt": "opportunity_source",       # Finance Fellowship web form asks here instead
         "home_state": "state", "dob": "date_of_birth", "age": "age",
         "decline_reason": "offer_decline_reason", "reject_reason": "reason_for_regret",
         "interview": "Enablers Interview Schedule", "mode": "interview_mode",
@@ -856,7 +857,7 @@ class _Prog:
         fields = ["name", "creation", "modified", cfg["title"], cfg["email"], cfg["phone"], cfg["status"],
                   cfg["role"], cfg["unit"], cfg["subunit"], cfg["location"], cfg["job_code"], cfg["app_date"]]
         fields += cfg.get("round_dates") or []
-        fields += [cfg.get("gender"), cfg.get("source")]   # offer update charts
+        fields += [cfg.get("gender"), cfg.get("source"), cfg.get("source_alt")]   # offer update charts
         fields += [cfg.get("jo_link")]                     # Job Opening filter
         fields += [cfg.get(k) for k in ("education", "home_state", "dob", "age", "referrer", "decline_reason",
                                         "reject_reason")]  # analytics tab
