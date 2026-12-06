@@ -418,6 +418,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		.ar-month-item input { cursor:pointer; accent-color:#1F3A5F; }
 		/* ── Chip multiselect (State / School / Department / Role filters) ── */
 		.rpt-ms{position:relative;min-width:150px;max-width:230px}
+		.rpt-ms.iv-ms-member{min-width:220px;max-width:320px}
 		.rpt-ms-box{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:3px 8px;border:1px solid #D1D5DB;border-radius:8px;background:#fff;cursor:pointer;min-height:32px}
 		.rpt-ms-box:hover{border-color:#9CA3AF}
 		.rpt-ms.open .rpt-ms-box{border-color:#274C77;box-shadow:0 0 0 3px rgba(39,76,119,.15)}
@@ -530,7 +531,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		},
 		{
 			key: 'source', title: 'Source', icon: 'share', color: '#7C3AED', group: 'Funnel & Conversion',
-			desc: 'Candidate source breakdown by role type', available: true
+			desc: 'Candidate source breakdown by department (every source on the form)', available: true
 		},
 		{
 			key: 'conversion', title: 'Conversion', icon: 'funnel', color: '#C2410C', group: 'Funnel & Conversion',
@@ -1155,26 +1156,49 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	}
 
 	// ── SOURCE REPORT ─────────────────────────────────────────────────────
-	var SRC_SOURCES = [
-		'College campus', 'Employee referral', 'Facebook', 'Indeed', 'Instagram',
-		'Journals', 'LinkedIn', 'Newspaper', 'Magazine', 'WhatsApp', 'X (Twitter)',
-	];
-	var SRC_GROUPS = ['Health', 'Livelihoods', 'Resource Person', 'School Teacher', 'Total'];
-	var SRC_COLORS = {
-		'Health': '#FCE4D6', 'Livelihoods': '#E2EFDA',
-		'Resource Person': '#DDEBF7', 'School Teacher': '#FFF2CC',
-	};
+	// Rows = every option of "How did you know about this opportunity?"
+	// (Field Registration Form.opportunity), read from the form itself so the
+	// report always lists exactly what the live form offers — plus any older
+	// value still saved on applications. Columns = the Recruitment
+	// Departments of the Field unit only; applications under any other (or no)
+	// department are left out, so every row adds up to its Total.
+	var SRC_NONE = 'Not specified';
+	var SRC_PALETTE = ['#DDEBF7', '#FFF2CC', '#FCE4D6', '#E2EFDA', '#EDE7F6', '#E0F2F1', '#FDE9EF', '#F2F2F2'];
+	var _srcOptions = null;   // form options, in form order
+	var _srcDepts = null;     // Field unit departments, A-Z
+
+	function srcEsc(v) { return frappe.utils.escape_html(String(v == null ? '' : v)); }
+
+	function loadSrcMasters(cb) {
+		if (_srcOptions && _srcDepts) { cb(); return; }
+		frappe.model.with_doctype('Field Registration Form', function () {
+			var df = frappe.meta.get_docfield('Field Registration Form', 'opportunity');
+			_srcOptions = String((df && df.options) || '').split('\n')
+				.map(function (o) { return o.trim(); }).filter(Boolean);
+			frappe.db.get_list('Recruitment Department', {
+				filters: { unit: 'Field' }, fields: ['name'], order_by: 'name asc', limit: 0
+			}).then(function (rows) {
+				_srcDepts = (rows || []).map(function (r) { return r.name; });
+				cb();
+			}, function () { _srcDepts = []; cb(); });
+		});
+	}
 
 	function getSrcGroup(rec) {
-		var dept = (rec.department || '').toLowerCase();
-		var role = (rec.role || '').toLowerCase();
-		if (dept.includes('health')) return 'Health';
-		if (dept.includes('livelihood')) return 'Livelihoods';
-		if (role === 'school teacher') return 'School Teacher';
-		return 'Resource Person';
+		return (rec.department || '').trim() || SRC_NONE;
 	}
 
 	var _srcAllRecs = [];
+	var _srcMsState = null, _srcMsDist = null, _srcMsSource = null;   // chip multi-selects (built in showSource)
+
+	function setSrcDistricts() {
+		var states = _srcMsState.val(), diSet = {};
+		_srcAllRecs.forEach(function (rec) {
+			if (states.length && states.indexOf(getState(rec)) < 0) return;
+			if (rec.native_district) diSet[rec.native_district.trim()] = true;
+		});
+		_srcMsDist.setOptions(Object.keys(diSet).sort());
+	}
 
 	function showSource() {
 		$('#rpt-main').html(`
@@ -1185,8 +1209,9 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				<input type="date" class="rpt-toolbar-date" id="src-from" />
 				<span class="rpt-toolbar-label">To:</span>
 				<input type="date" class="rpt-toolbar-date" id="src-to" />
-				<select class="rpt-toolbar-date" id="src-state" style="min-width:120px;"><option value="">All States</option></select>
-				<select class="rpt-toolbar-date" id="src-district" style="min-width:120px;"><option value="">All Districts</option></select>
+				<div class="rpt-ms" id="src-state" data-placeholder="All States"></div>
+				<div class="rpt-ms" id="src-district" data-placeholder="All Districts"></div>
+				<div class="rpt-ms" id="src-source" data-placeholder="All Sources"></div>
 				<button class="rpt-btn-refresh" id="src-refresh">&#x21bb; Refresh</button>
 				<span class="rpt-info" id="src-info"></span>
 			</div>
@@ -1202,10 +1227,11 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		})();
 		$('#rpt-back').on('click', showHub);
 		$('#src-refresh').on('click', fetchSrcData);
-		$('#src-state,#src-district').on('change', function () {
-			renderSourceTable(_srcAllRecs);
-		});
-		fetchSrcData();
+		// Multi-select filters; districts follow the chosen states.
+		_srcMsState = makeMultiselect($('#src-state'), function () { setSrcDistricts(); renderSourceTable(_srcAllRecs); });
+		_srcMsDist = makeMultiselect($('#src-district'), function () { renderSourceTable(_srcAllRecs); });
+		_srcMsSource = makeMultiselect($('#src-source'), function () { renderSourceTable(_srcAllRecs); });
+		loadSrcMasters(fetchSrcData);
 	}
 
 	function fetchSrcData() {
@@ -1229,16 +1255,19 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 					return inAppliedRange(rec, from, to);
 				});
 				$('#src-info').text('Records: ' + _srcAllRecs.length + ' | Date: ' + frappe.datetime.now_date());
-				// Populate state/district dropdowns
-				var stSet = {}, diSet = {};
+				// Filter options (choices still on the list are kept selected after Refresh)
+				var stSet = {};
+				_srcAllRecs.forEach(function (rec) { stSet[getState(rec)] = true; });
+				_srcMsState.setOptions(Object.keys(stSet).sort());
+				setSrcDistricts();
+				// Source filter: every option on the form, then older saved values, then "Not specified".
+				var srcList = (_srcOptions || []).slice(), lowerList = srcList.map(function (x) { return x.toLowerCase(); });
+				var oldVals = {};
 				_srcAllRecs.forEach(function (rec) {
-					stSet[getState(rec)] = true;
-					if (rec.native_district) diSet[rec.native_district.trim()] = true;
+					var v = (rec.opportunity || '').trim();
+					if (v && lowerList.indexOf(v.toLowerCase()) < 0) oldVals[v] = true;
 				});
-				var $st = $('#src-state').empty().append('<option value="">All States</option>');
-				Object.keys(stSet).sort().forEach(function (v) { $st.append('<option value="' + v + '">' + v + '</option>'); });
-				var $di = $('#src-district').empty().append('<option value="">All Districts</option>');
-				Object.keys(diSet).sort().forEach(function (v) { $di.append('<option value="' + v + '">' + v + '</option>'); });
+				_srcMsSource.setOptions(srcList.concat(Object.keys(oldVals).sort(), [SRC_NONE]));
 				renderSourceTable(_srcAllRecs);
 			},
 			error: function () {
@@ -1248,28 +1277,46 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	}
 
 	function renderSourceTable(records) {
-		var selState = $('#src-state').val() || '';
-		var selDist = $('#src-district').val() || '';
-		if (selState || selDist) {
+		var selStates = _srcMsState ? _srcMsState.val() : [];
+		var selDists = _srcMsDist ? _srcMsDist.val() : [];
+		if (selStates.length || selDists.length) {
 			records = records.filter(function (r) {
-				if (selState && getState(r) !== selState) return false;
-				if (selDist && (r.native_district || '').trim() !== selDist) return false;
+				if (selStates.length && selStates.indexOf(getState(r)) < 0) return false;
+				if (selDists.length && selDists.indexOf((r.native_district || '').trim()) < 0) return false;
 				return true;
 			});
 		}
 
-		var srcData = {};
-		var groupTotals = { 'Health': 0, 'Livelihoods': 0, 'Resource Person': 0, 'School Teacher': 0, 'Total': 0 };
-		var otherData = { 'Health': 0, 'Livelihoods': 0, 'Resource Person': 0, 'School Teacher': 0, 'Total': 0 };
+		// Columns: the Field unit's departments only. Applications under any
+		// other department (or none) are not counted.
+		var depts = (_srcDepts || []).slice();
+		var lowerDepts = depts.map(function (d) { return d.toLowerCase(); });
+		var deptKey = function (d) { var i = lowerDepts.indexOf(d.toLowerCase()); return i < 0 ? null : depts[i]; };
+		records = records.filter(function (r) { return deptKey(getSrcGroup(r)) !== null; });
+		$('#src-info').text('Records: ' + records.length + ' | Date: ' + frappe.datetime.now_date());
+		var groups = depts.concat(['Total']);
 
-		SRC_SOURCES.forEach(function (s) {
-			srcData[s] = { 'Health': 0, 'Livelihoods': 0, 'Resource Person': 0, 'School Teacher': 0, 'Total': 0 };
+		// Rows: every form option (form order), then older values still saved, then "Not specified".
+		var sources = (_srcOptions || []).slice();
+		var lowerSrc = sources.map(function (x) { return x.toLowerCase(); });
+		var extra = {};
+		records.forEach(function (r) {
+			var v = (r.opportunity || '').trim();
+			if (v && lowerSrc.indexOf(v.toLowerCase()) < 0) extra[v] = true;
 		});
+		Object.keys(extra).sort().forEach(function (v) { sources.push(v); lowerSrc.push(v.toLowerCase()); });
+
+		var blank = function () { var o = {}; groups.forEach(function (g) { o[g] = 0; }); return o; };
+		var srcData = {};
+		sources.forEach(function (x) { srcData[x] = blank(); });
+		var otherData = blank();
+		var groupTotals = blank();
 
 		records.forEach(function (r) {
-			var src = (r.opportunity || '').trim();
-			var grp = getSrcGroup(r);
-			var bucket = SRC_SOURCES.includes(src) ? srcData[src] : otherData;
+			var v = (r.opportunity || '').trim();
+			var i = v ? lowerSrc.indexOf(v.toLowerCase()) : -1;
+			var grp = deptKey(getSrcGroup(r));
+			var bucket = i < 0 ? otherData : srcData[sources[i]];
 			bucket[grp]++;
 			bucket['Total']++;
 			groupTotals[grp]++;
@@ -1280,18 +1327,19 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			if (!total || !cnt) return '';
 			return (cnt / total * 100).toFixed(1) + '%';
 		}
+		function color(g) { return SRC_PALETTE[depts.indexOf(g) % SRC_PALETTE.length]; }
 
 		// Header
 		var thead = '<thead><tr>';
 		thead += '<th class="col-src" rowspan="2" style="background:#1F3A5F;color:#fff;z-index:25;top:0;">Source</th>';
-		SRC_GROUPS.forEach(function (g) {
-			var bg = g === 'Total' ? '#1F3A5F' : SRC_COLORS[g];
+		groups.forEach(function (g) {
+			var bg = g === 'Total' ? '#1F3A5F' : color(g);
 			var fg = g === 'Total' ? '#fff' : '#000';
-			thead += '<th colspan="2" style="background:' + bg + ';color:' + fg + ';">' + g + '</th>';
+			thead += '<th colspan="2" style="background:' + bg + ';color:' + fg + ';">' + srcEsc(g) + '</th>';
 		});
 		thead += '</tr><tr>';
-		SRC_GROUPS.forEach(function (g) {
-			var bg = g === 'Total' ? '#274C77' : SRC_COLORS[g];
+		groups.forEach(function (g) {
+			var bg = g === 'Total' ? '#274C77' : color(g);
 			var fg = g === 'Total' ? '#fff' : '#333';
 			thead += '<th style="background:' + bg + ';color:' + fg + ';font-size:11px;">Count</th>';
 			thead += '<th style="background:' + bg + ';color:' + fg + ';font-size:11px;">%</th>';
@@ -1300,13 +1348,21 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 		var ROW_BG = ['#FFFFFF', '#F7F9FC'];
 		var tbody = '<tbody>';
+		// Source filter: show only the chosen sources' rows. Grand Total stays
+		// the total of all sources, so its % is still the share of each department.
+		var selSrc = (_srcMsSource ? _srcMsSource.val() : []).map(function (x) { return x.toLowerCase(); });
+		var anySrc = selSrc.length > 0;
+		var showRows = anySrc ? sources.filter(function (x) { return selSrc.indexOf(x.toLowerCase()) >= 0; }) : sources;
+		var showNone = !anySrc || selSrc.indexOf(SRC_NONE.toLowerCase()) >= 0;
 
-		SRC_SOURCES.forEach(function (s, ri) {
-			var data = srcData[s];
+		showRows.forEach(function (x, ri) {
+			var data = srcData[x];
 			var bg = ROW_BG[ri % 2];
+			var old = !!extra[x];
 			tbody += '<tr>';
-			tbody += '<td class="col-src" style="background:' + bg + ';">' + s + '</td>';
-			SRC_GROUPS.forEach(function (g) {
+			tbody += '<td class="col-src" style="background:' + bg + ';"' + (old ? ' title="Saved on applications but no longer an option on the form"' : '') + '>' +
+				srcEsc(x) + (old ? ' <span style="color:#888;font-size:11px;">(old value)</span>' : '') + '</td>';
+			groups.forEach(function (g) {
 				var cnt = data[g] || 0;
 				var numBg = g === 'Total' ? '#EEF4FB' : bg;
 				tbody += '<td class="col-num" style="background:' + numBg + ';">' + (cnt || '') + '</td>';
@@ -1315,10 +1371,10 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			tbody += '</tr>';
 		});
 
-		if (otherData['Total'] > 0) {
+		if (showNone && (otherData['Total'] > 0 || anySrc)) {
 			tbody += '<tr>';
-			tbody += '<td class="col-src" style="font-style:italic;">Other / Not specified</td>';
-			SRC_GROUPS.forEach(function (g) {
+			tbody += '<td class="col-src" style="font-style:italic;">Not specified</td>';
+			groups.forEach(function (g) {
 				var cnt = otherData[g] || 0;
 				tbody += '<td class="col-num">' + (cnt || '') + '</td>';
 				tbody += '<td class="col-num" style="color:#555;">' + pct(cnt, groupTotals[g]) + '</td>';
@@ -1328,8 +1384,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 		// Grand Total
 		tbody += '<tr style="font-weight:700;">';
-		tbody += '<td class="col-src" style="background:#D9D9D9;">Grand Total</td>';
-		SRC_GROUPS.forEach(function (g) {
+		tbody += '<td class="col-src" style="background:#D9D9D9;">' + (anySrc ? 'Grand Total (all sources)' : 'Grand Total') + '</td>';
+		groups.forEach(function (g) {
 			tbody += '<td class="col-num" style="background:#D9D9D9;">' + (groupTotals[g] || '') + '</td>';
 			tbody += '<td class="col-num" style="background:#D9D9D9;">' + (groupTotals[g] ? '100%' : '') + '</td>';
 		});
@@ -2523,8 +2579,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	var CT_QUARTERS = ['Q1', 'Q2', 'Q3', 'Q4'];
 
 	var _ctAllRecs = [];   // everything fetched for the selected financial year
-	var _ctViewRecs = [];  // after the State / Role type filters
-	var _ctMsState = null;
+	var _ctViewRecs = [];  // after the Department / Role / State filters
+	var _ctMsState = null, _ctMsDept = null, _ctMsRole = null;
 
 	// Stage date as 'YYYY-MM-DD', or '' if not captured.
 	function ctStageDate(r, stageKey) {
@@ -2595,11 +2651,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				<span class="rpt-view-title">Cycle Time</span>
 				<span class="rpt-toolbar-label">Year:</span>
 				<select class="rpt-toolbar-date" id="ct-fy">${fyOpts}</select>
-				<select class="rpt-toolbar-date" id="ct-role">
-					<option value="">All Roles</option>
-					<option value="RP">Resource Person</option>
-					<option value="ST">School Teacher</option>
-				</select>
+				<div class="rpt-ms" id="ct-dept" data-placeholder="All Departments"></div>
+				<div class="rpt-ms" id="ct-roles" data-placeholder="All Roles"></div>
 				<div class="rpt-ms" id="ct-state" data-placeholder="All States"></div>
 				<button class="rpt-btn-refresh" id="ct-refresh">&#x21bb; Refresh</button>
 				<span class="rpt-info" id="ct-info"></span>
@@ -2607,12 +2660,24 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			<div class="rpt-tbl-wrap" id="ct-tbl-wrap"><div class="rpt-loading is-busy">Loading…</div></div>
 		`);
 
+		// Department = every Field department (always all of them); Role list
+		// follows the chosen departments; State as before.
+		_ctMsDept = makeMultiselect($('#ct-dept'), function () { populateCTRoleOptions(); applyCTFilters(); });
+		_ctMsRole = makeMultiselect($('#ct-roles'), applyCTFilters);
 		_ctMsState = makeMultiselect($('#ct-state'), applyCTFilters);
 		$('#rpt-back').on('click', showHub);
 		$('#ct-refresh').on('click', fetchCycleTimeData);
 		$('#ct-fy').on('change', fetchCycleTimeData);
-		$('#ct-role').on('change', applyCTFilters);
-		fetchCycleTimeData();
+		loadSrcMasters(fetchCycleTimeData);
+	}
+
+	function populateCTRoleOptions() {
+		var deptF = _ctMsDept.val(), set = {};
+		_ctAllRecs.forEach(function (r) {
+			if (deptF.length && deptF.indexOf(cvDeptOf(r)) === -1) return;
+			set[cvRoleOf(r)] = true;
+		});
+		_ctMsRole.setOptions(Object.keys(set).sort());
 	}
 
 	function fetchCycleTimeData() {
@@ -2623,7 +2688,10 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			method: 'ms_calendar.api.reports.get_cycle_time_data',
 			args: { from_date: fy.from, to_date: fy.to },
 			callback: function (r) {
-				_ctAllRecs = (r && r.message) ? r.message : [];
+				// Only the Field departments are counted (same as Conversion / Source).
+				_ctAllRecs = ((r && r.message) ? r.message : []).filter(cvInFieldDept);
+				_ctMsDept.setOptions((_srcDepts || []).slice());
+				populateCTRoleOptions();
 				var stSet = {};
 				_ctAllRecs.forEach(function (rec) {
 					var st = getState(rec);
@@ -2640,10 +2708,12 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 	function applyCTFilters() {
 		var stF = _ctMsState.val();
-		var roleF = $('#ct-role').val() || '';
+		var deptF = _ctMsDept.val();
+		var roleF = _ctMsRole.val();
 		_ctViewRecs = _ctAllRecs.filter(function (r) {
 			if (stF.length && stF.indexOf(getState(r)) === -1) return false;
-			if (roleF && getCol(r.role) !== roleF) return false;
+			if (deptF.length && deptF.indexOf(cvDeptOf(r)) === -1) return false;
+			if (roleF.length && roleF.indexOf(cvRoleOf(r)) === -1) return false;
 			return true;
 		});
 		renderCycleTimeBody();
@@ -2699,7 +2769,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'Field Interview Schedule, else the first Select / Reject status for that round · Offer release = first Offer (or later) status. '
 			+ 'Status dates come from the application\'s status history. State = job opening state.<br>'
 			+ 'Talent Pool: days between the date an application was moved to the Talent Pool and the date it was resumed '
-			+ 'are left out of every gap (the resumed date is the new start), so only active processing time is counted.'
+			+ 'are left out of every gap (the resumed date is the new start), so only active processing time is counted.<br>'
+			+ 'Only applications in the Field departments are counted.'
 			+ '</div>';
 
 		$('#ct-tbl-wrap').html('<table class="rpt-tbl ct-tbl">' + thead + tbody + '</table>' + note);
@@ -2730,19 +2801,21 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	// Stage-wise funnel, laid out like the recruiter's "Conversion" sheet:
 	// one row per stage, one column group per state (Q1–Q4 + Total) plus
 	// All State. Each cell counts candidates who APPLIED in that quarter
-	// (date_of_applied, falling back to application_date) and got at least
-	// as far as that stage, so every row is a subset of the row above and
-	// the small % under each count is the conversion from the previous
-	// stage.
+	// (date_of_applied, falling back to application_date) and PASSED at
+	// least that stage (2026-12-06: every row after the first is a "Select"),
+	// so every row is a subset of the row above and the small % under each
+	// count is the conversion from the previous stage.
 	var CV_STAGES = [
-		'Applications received',
-		'CV screening',
-		'Written test',
-		'Recruiter screening',
-		'Education capacity round',
-		'Leader/Final round',
-		'Offers released',
+		'Total applications received',
+		'CV Shortlisted',
+		'Test Select',
+		'Recruiter Round Select',
+		'Functional Round Select',
+		'Leader Round 1 Select',
+		'Leader Round 2 Select',
 	];
+	// Small second line under a stage name.
+	var CV_STAGE_HINT = { 4: 'Education Capacity · Subject · Technical & Functional Round' };
 
 	// State columns are built from the data, not a fixed list: every state
 	// that at least one candidate in the selected year maps to gets its own
@@ -2756,28 +2829,32 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		return getState(r);
 	}
 
-	// Furthest stage index (into CV_STAGES) a candidate reached. Built from
-	// the current application_status (keyword rules, so both naming eras of
-	// the ~85 status options are covered — see the STF_COLS comment), then
-	// raised by the round dates: a Recruiter/Functional/Final round date
-	// means the candidate reached that round even if their status later
-	// moved on or was overwritten.
-	//   "No Show", "Test Initiated", "Test Process" = CV passed, test not
-	//     taken (yet) → CV screening. "Test Select/Reject" = sat the test.
-	//   "Interview No Show" = passed the test, missed the interview.
-	//   Rejects count at the stage they were rejected in (they reached it).
+	// Furthest stage (index into CV_STAGES) a candidate PASSED, from the
+	// current application_status: being in a round means the round before it
+	// was passed; "<Round> Select" means that round was passed; a reject /
+	// scheduled / no-show in a round means only the round before it was
+	// passed. Both naming eras of the status list are covered (see the
+	// STF_COLS comment). Demo round sits between Functional and Leader 1, so
+	// any Demo status = Functional passed. Anything after the interview rounds
+	// (calibration, document collection, fitment, offer, joining…) = every
+	// round passed. Round dates only raise the stage: a Recruiter /
+	// Functional / Final round date means the round before it was passed.
 	function cvStageOf(r) {
 		var s = (r.application_status || '').trim().toLowerCase();
+		var sel = /select|pass/.test(s) && !/not selected/.test(s);
 		var idx = 0;
-		if (/offer|pre joining|joined|document|boarding|cbt/.test(s)) idx = 6;
-		else if (/leader|fitment|final|round three|round 3/.test(s)) idx = 5;
-		else if (/functional|subject|demo|education capacity|round one|round two|round 1|round 2/.test(s)) idx = 4;
-		else if (/recruiter/.test(s)) idx = 3;
-		else if (/interview.no show|test select|test reject|assessment pass|assessment fail/.test(s)) idx = 2;
-		else if (/shortlist|no show|test initiated|test process|admit card/.test(s)) idx = 1;
-		if (r.date_of_final_round) idx = Math.max(idx, 5);
-		else if (r.date_of_functional_round) idx = Math.max(idx, 4);
-		else if (r.date_of_recruiter_round) idx = Math.max(idx, 3);
+		if (/offer|pre.?join|joined|document|boarding|cbt|fitment|calibration|it team|it email|compensation|addendum|erp id/.test(s)) idx = 6;
+		else if (/leader round.?3|round three|round 3/.test(s)) idx = 6;
+		else if (/leader round.?2/.test(s)) idx = sel ? 6 : 5;
+		else if (/leader round/.test(s)) idx = sel ? 5 : 4;            // Leader Round-1 (and old "Leader Round-Interview …")
+		else if (/demo|round two|round 2/.test(s)) idx = 4;
+		else if (/functional|subject|education capacity|technical|round one|round 1/.test(s)) idx = sel ? 4 : 3;
+		else if (/recruiter/.test(s)) idx = sel ? 3 : 2;
+		else if (/interview.no show|test select|assessment pass/.test(s)) idx = 2;
+		else if (/test|assessment|no show|admit card|shortlist/.test(s)) idx = 1;
+		if (r.date_of_final_round) idx = Math.max(idx, 4);
+		else if (r.date_of_functional_round) idx = Math.max(idx, 3);
+		else if (r.date_of_recruiter_round) idx = Math.max(idx, 2);
 		return idx;
 	}
 
@@ -2786,7 +2863,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	}
 
 	var _cvAllRecs = [];   // fetched + tagged with _state/_stage/_q for the selected FY
-	var _cvViewRecs = [];  // after the Role type / Department / Role filters
+	var _cvViewRecs = [];  // after the Department / Role filters
 	var _cvMsDept = null, _cvMsRole = null;   // chip-multiselect widgets (built in showConversion)
 
 	function showConversion() {
@@ -2803,11 +2880,6 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				<span class="rpt-view-title">Conversion</span>
 				<span class="rpt-toolbar-label">Year:</span>
 				<select class="rpt-toolbar-date" id="cv-fy">${fyOpts}</select>
-				<select class="rpt-toolbar-date" id="cv-role">
-					<option value="RP">Resource Person-Education</option>
-					<option value="ST">School Teacher</option>
-					<option value="">All Role Types</option>
-				</select>
 				<div class="rpt-ms" id="cv-dept" data-placeholder="All Departments"></div>
 				<div class="rpt-ms" id="cv-roles" data-placeholder="All Roles"></div>
 				<button class="rpt-btn-refresh" id="cv-refresh">&#x21bb; Refresh</button>
@@ -2816,36 +2888,36 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			<div class="rpt-tbl-wrap" id="cv-tbl-wrap"><div class="rpt-loading is-busy">Loading…</div></div>
 		`);
 
-		// Department / Role lists come from the fetched data, so every value
-		// that exists shows up automatically. Changing Role type or
-		// Department narrows the Role list to roles that still match.
+		// Department list = every Recruitment Department of the Field unit
+		// (always all of them, even with no applicants). Role list comes from
+		// the data and narrows to the chosen departments.
 		_cvMsDept = makeMultiselect($('#cv-dept'), function () { populateCVRoleOptions(); applyCVFilters(); });
 		_cvMsRole = makeMultiselect($('#cv-roles'), applyCVFilters);
 		$('#rpt-back').on('click', showHub);
 		$('#cv-refresh').on('click', fetchConversionData);
 		$('#cv-fy').on('change', fetchConversionData);
-		$('#cv-role').on('change', function () { populateCVRoleOptions(); applyCVFilters(); });
-		fetchConversionData();
+		loadSrcMasters(fetchConversionData);
 	}
 
 	function cvDeptOf(r) { return (r.department || '').trim() || 'Not specified'; }
 	function cvRoleOf(r) { return (r.role || '').trim() || 'Not specified'; }
 
 	function populateCVDeptOptions() {
-		var set = {};
-		_cvAllRecs.forEach(function (r) { set[cvDeptOf(r)] = true; });
-		_cvMsDept.setOptions(Object.keys(set).sort());
+		_cvMsDept.setOptions((_srcDepts || []).slice());
+	}
+	// Only applications in a Field department are counted (same rule as the Source report).
+	function cvInFieldDept(r) {
+		var d = cvDeptOf(r).toLowerCase();
+		return (_srcDepts || []).some(function (x) { return x.toLowerCase() === d; });
 	}
 
-	// Roles matching the current Role type + Department choice (not the Role
-	// selection itself), so the list only offers roles that can return rows.
+	// Roles matching the current Department choice (not the Role selection
+	// itself), so the list only offers roles that can return rows.
 	// setOptions() keeps any selected role that is still in the new list.
 	function populateCVRoleOptions() {
-		var typeF = $('#cv-role').val() || '';
 		var deptF = _cvMsDept.val();
 		var set = {};
 		_cvAllRecs.forEach(function (r) {
-			if (typeF && getCol(r.role) !== typeF) return;
 			if (deptF.length && deptF.indexOf(cvDeptOf(r)) === -1) return;
 			set[cvRoleOf(r)] = true;
 		});
@@ -2878,6 +2950,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				all.forEach(function (rec) {
 					var applied = cvAppliedOf(rec);
 					if (!applied || applied < fy.from || applied > fy.to) return;
+					if (!cvInFieldDept(rec)) return;
 					rec._applied = applied;
 					rec._q = ctQuarterOf(applied);
 					rec._state = cvStateOf(rec);
@@ -2895,11 +2968,9 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	}
 
 	function applyCVFilters() {
-		var typeF = $('#cv-role').val() || '';
 		var deptF = _cvMsDept.val();
 		var roleF = _cvMsRole.val();
 		_cvViewRecs = _cvAllRecs.filter(function (r) {
-			if (typeF && getCol(r.role) !== typeF) return false;
 			if (deptF.length && deptF.indexOf(cvDeptOf(r)) === -1) return false;
 			if (roleF.length && roleF.indexOf(cvRoleOf(r)) === -1) return false;
 			return true;
@@ -2935,7 +3006,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			});
 		});
 
-		var roleLabel = $('#cv-role option:selected').text();
+		var deptSel = _cvMsDept.val();
+		var roleLabel = !deptSel.length ? 'All Departments' : (deptSel.length === 1 ? deptSel[0] : deptSel.length + ' departments');
 		var thead = '<thead><tr><th class="cv-corner">Conversion</th>';
 		groups.forEach(function (g) {
 			thead += '<th class="cv-state' + (g === CV_ALL ? ' cv-all' : '') + '" colspan="5">' + g + '</th>';
@@ -2951,7 +3023,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 		var tbody = '<tbody>';
 		CV_STAGES.forEach(function (stage, si) {
-			tbody += '<tr><td class="cv-stage">' + stage + '</td>';
+			tbody += '<tr><td class="cv-stage">' + stage
+				+ (CV_STAGE_HINT[si] ? '<div style="font-weight:400;font-size:10.5px;color:#666;">' + CV_STAGE_HINT[si] + '</div>' : '') + '</td>';
 			groups.forEach(function (g) {
 				periods.forEach(function (p, i) {
 					var n = counts[g][p][si];
@@ -2968,10 +3041,12 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 		var note = '<div class="ct-note">'
 			+ 'Each cell counts candidates who <b>applied</b> in that quarter (Date of Applied; FY quarters Q1 Apr–Jun … Q4 Jan–Mar) '
-			+ 'and reached at least that stage — rejected candidates count at the stage they were rejected in. '
+			+ 'and <b>passed</b> at least that stage (from the Application Status; a round date also shows the round before it was passed). '
 			+ 'The % under a count is the conversion from the stage above. Click a cell to see the candidates.<br>'
-			+ 'CV screening = passed CV screening · Written test = appeared for the test · '
-			+ 'Recruiter / Education capacity / Leader-Final = reached that round (status or round date) · Offers released = Offer and later.<br>'
+			+ 'CV Shortlisted = CV shortlisted or later · Test Select = passed the written test · '
+			+ 'Functional Round Select = Education Capacity, Subject, Technical or Functional Round selected (Demo round counts as passed) · '
+			+ 'Leader Round 1 / 2 Select = selected in that Leader round. Calibration, Document Collection, Fitment, Offer and later count as every round passed.<br>'
+			+ 'Only applications in the Field departments are counted. '
 			+ 'State columns are added automatically for every state found in the data (most applications first). '
 			+ CV_OTHER + ' = state blank or not recognisable. All State = sum of all columns.'
 			+ '</div>';
@@ -2992,7 +3067,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			});
 			if (!matched.length) { frappe.msgprint('No records found.'); return; }
 			showRecordsDialog(g + ' | ' + p + ' | ' + CV_STAGES[si], matched,
-				['ID', 'Full Name', 'Status', 'Furthest Stage', 'Role', 'State', 'Applied On'],
+				['ID', 'Full Name', 'Status', 'Furthest Stage Passed', 'Role', 'State', 'Applied On'],
 				function (r) {
 					return [r.name, r.full_name_aadhaar, r.application_status, CV_STAGES[r._stage], r.role,
 					getState(r), r._applied];
@@ -3004,39 +3079,15 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	// Two tables from the recruiter's "Compare Qs & last year" sheet:
 	//  1. Stage funnel for Q1–Q4 of the selected FY, the full FY, and the
 	//     previous FY — each a count (#) and % conversion from the stage
-	//     above. Same counting as the Conversion report (applied-date
-	//     cohort, candidate counts in every stage up to the furthest one
-	//     reached), except Leader round and Final round are separate rows
-	//     here, matching the sheet.
+	//     above. Same rows and counting as the Conversion report
+	//     (2026-12-06: CV_STAGES / cvStageOf are shared, so both always agree).
 	//  2. Total offers per state, previous FY vs selected FY. State columns
 	//     come from the data (cvStateOf), so new states appear by themselves.
 	// Shares the Conversion helpers (cvStateOf, cvAppliedOf, cvDeptOf,
-	// cvRoleOf) and filters, so both reports always agree.
-	var CMP_STAGES = ['Applications received', 'CV Shortlist', 'Written test', 'Recruiter screening',
-		'EC round', 'Leader round', 'Final round'];
+	// cvRoleOf, cvInFieldDept) and filters, so both reports always agree.
+	var CMP_STAGES = CV_STAGES;
 	var CMP_OFFER_RE = /offer|pre joining|joined|document|boarding|cbt/;
-
-	// Furthest CMP_STAGES index reached — cvStageOf()'s rules with its
-	// combined Leader/Final stage split in two: Leader Round 1/2/3 statuses
-	// or a Final round date = Leader round; a Final/Fitment status or an
-	// offer-and-later status = Final round. date_of_final_round only lifts
-	// to Leader round: on real data (checked 2026-09-28) it is filled for
-	// candidates in the Leader rounds, so treating it as "Final round"
-	// made that row ~99% of Leader round and meaningless.
-	function cmpStageOf(r) {
-		var s = (r.application_status || '').trim().toLowerCase();
-		var idx = 0;
-		if (CMP_OFFER_RE.test(s) || /final|fitment/.test(s)) idx = 6;
-		else if (/leader|round three|round 3/.test(s)) idx = 5;
-		else if (/functional|subject|demo|education capacity|round one|round two|round 1|round 2/.test(s)) idx = 4;
-		else if (/recruiter/.test(s)) idx = 3;
-		else if (/interview.no show|test select|test reject|assessment pass|assessment fail/.test(s)) idx = 2;
-		else if (/shortlist|no show|test initiated|test process|admit card/.test(s)) idx = 1;
-		if (r.date_of_final_round) idx = Math.max(idx, 5);
-		else if (r.date_of_functional_round) idx = Math.max(idx, 4);
-		else if (r.date_of_recruiter_round) idx = Math.max(idx, 3);
-		return idx;
-	}
+	function cmpStageOf(r) { return cvStageOf(r); }
 
 	var _cmpAllRecs = [];   // both FYs, tagged with _fy ('cur'/'prev'), _q, _stage, _offer, _state
 	var _cmpViewRecs = [];
@@ -3065,11 +3116,6 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				<span class="rpt-view-title">Compare Qs &amp; Last Year</span>
 				<span class="rpt-toolbar-label">Year:</span>
 				<select class="rpt-toolbar-date" id="cmp-fy">${fyOpts}</select>
-				<select class="rpt-toolbar-date" id="cmp-type">
-					<option value="RP">Resource Person-Education</option>
-					<option value="ST">School Teacher</option>
-					<option value="">All Role Types</option>
-				</select>
 				<div class="rpt-ms" id="cmp-dept" data-placeholder="All Departments"></div>
 				<div class="rpt-ms" id="cmp-roles" data-placeholder="All Roles"></div>
 				<button class="rpt-btn-refresh" id="cmp-refresh">&#x21bb; Refresh</button>
@@ -3083,8 +3129,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		$('#rpt-back').on('click', showHub);
 		$('#cmp-refresh').on('click', fetchCompareData);
 		$('#cmp-fy').on('change', fetchCompareData);
-		$('#cmp-type').on('change', function () { populateCmpRoleOptions(); applyCmpFilters(); });
-		fetchCompareData();
+		loadSrcMasters(fetchCompareData);
 	}
 
 	function fetchCompareData() {
@@ -3115,6 +3160,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 					if (applied >= cur.from && applied <= cur.to) rec._fy = 'cur';
 					else if (applied >= prev.from && applied <= prev.to) rec._fy = 'prev';
 					else return;
+					if (!cvInFieldDept(rec)) return;     // only the Field departments (same as Conversion / Source)
 					rec._applied = applied;
 					rec._q = ctQuarterOf(applied);
 					rec._stage = cmpStageOf(rec);
@@ -3122,9 +3168,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 					rec._state = cvStateOf(rec);
 					_cmpAllRecs.push(rec);
 				});
-				var dSet = {};
-				_cmpAllRecs.forEach(function (rec) { dSet[cvDeptOf(rec)] = true; });
-				_cmpMsDept.setOptions(Object.keys(dSet).sort());
+				_cmpMsDept.setOptions((_srcDepts || []).slice());   // every Field department, always
 				populateCmpRoleOptions();
 				applyCmpFilters();
 			},
@@ -3135,11 +3179,9 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	}
 
 	function populateCmpRoleOptions() {
-		var typeF = $('#cmp-type').val() || '';
 		var deptF = _cmpMsDept.val();
 		var set = {};
 		_cmpAllRecs.forEach(function (r) {
-			if (typeF && getCol(r.role) !== typeF) return;
 			if (deptF.length && deptF.indexOf(cvDeptOf(r)) === -1) return;
 			set[cvRoleOf(r)] = true;
 		});
@@ -3147,11 +3189,9 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	}
 
 	function applyCmpFilters() {
-		var typeF = $('#cmp-type').val() || '';
 		var deptF = _cmpMsDept.val();
 		var roleF = _cmpMsRole.val();
 		_cmpViewRecs = _cmpAllRecs.filter(function (r) {
-			if (typeF && getCol(r.role) !== typeF) return false;
 			if (deptF.length && deptF.indexOf(cvDeptOf(r)) === -1) return false;
 			if (roleF.length && roleF.indexOf(cvRoleOf(r)) === -1) return false;
 			return true;
@@ -3163,7 +3203,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		var y = parseInt($('#cmp-fy').val(), 10);
 		var cur = ctFyBounds(y), prev = ctFyBounds(y - 1);
 		var curLbl = cmpFyLabel(y), prevLbl = cmpFyLabel(y - 1);
-		var typeLbl = $('#cmp-type option:selected').text();
+		var deptSel = _cmpMsDept.val();
+		var typeLbl = !deptSel.length ? 'All Departments' : (deptSel.length === 1 ? deptSel[0] : deptSel.length + ' departments');
 
 		// Column periods: key -> record matcher
 		var qRanges = {
@@ -3208,7 +3249,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 		var tbody1 = '<tbody>';
 		CMP_STAGES.forEach(function (stage, si) {
-			tbody1 += '<tr><td class="cmp-stage">' + stage + '</td>';
+			tbody1 += '<tr><td class="cmp-stage">' + stage
+				+ (CV_STAGE_HINT[si] ? '<div style="font-weight:400;font-size:10.5px;color:#666;">' + CV_STAGE_HINT[si] + '</div>' : '') + '</td>';
 			periods.forEach(function (p) {
 				var n = counts[p.key][si];
 				var prevN = si ? counts[p.key][si - 1] : 0;
@@ -3259,10 +3301,12 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			: '<div class="rpt-loading" style="padding:16px;text-align:left;">No offers for these filters.</div>';
 
 		var note = '<div class="ct-note">'
-			+ 'Candidates are grouped by the quarter / year they <b>applied</b> (Date of Applied). # = candidates who reached at least that stage; '
+			+ 'Candidates are grouped by the quarter / year they <b>applied</b> (Date of Applied). # = candidates who <b>passed</b> at least that stage; '
 			+ '% = conversion from the stage above. Click a number to see the candidates.<br>'
-			+ 'CV Shortlist = passed CV screening · Written test = appeared for the test · Leader round = Leader Round 1/2/3 or a Final round date · '
-			+ 'Final round = Final/Fitment round or an offer. Offers = status Offer and later. '
+			+ 'CV Shortlisted = CV shortlisted or later · Test Select = passed the written test · '
+			+ 'Functional Round Select = Education Capacity, Subject, Technical or Functional Round selected (Demo round counts as passed) · '
+			+ 'Leader Round 1 / 2 Select = selected in that Leader round. Calibration, Document Collection, Fitment, Offer and later count as every round passed. '
+			+ 'Offers = status Offer and later. Only applications in the Field departments are counted. '
 			+ 'Current year quarters that haven\'t finished yet will be low.'
 			+ '</div>';
 
@@ -3277,7 +3321,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		$('#cmp-info').text('Applied ' + curLbl + ': ' + curN + ' | ' + prevLbl + ': ' + (_cmpViewRecs.length - curN)
 			+ ' | Date: ' + frappe.datetime.now_date());
 
-		var cols = ['ID', 'Full Name', 'Status', 'Furthest Stage', 'Role', 'State', 'Applied On'];
+		var cols = ['ID', 'Full Name', 'Status', 'Furthest Stage Passed', 'Role', 'State', 'Applied On'];
 		var rowFn = function (r) {
 			return [r.name, r.full_name_aadhaar, r.application_status, CMP_STAGES[r._stage], r.role, getState(r), r._applied];
 		};
@@ -3315,6 +3359,19 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	var _ivRounds = [];     // workflow round names, in order (from the server)
 	var _ivAllRows = [];    // one per (interview, interviewer), tagged
 	var _ivViewRows = [];
+	var _ivMs = {};         // round / state / dept / role / member multiselects
+	var _ivMaster = [];     // every interviewer on Interviewer Email List
+
+	// Filter value of a row for each multiselect. Department / Role come
+	// from the candidate's form, else the schedule.
+	var IV_MS_KEYS = ['round', 'state', 'dept', 'role', 'member'];
+	function ivValOf(r, k) {
+		if (k === 'round') return r._round;
+		if (k === 'state') return r._state;
+		if (k === 'dept') return (r.department || r.fis_department || '').trim() || 'Not specified';
+		if (k === 'role') return (r._role || '').trim() || 'Not specified';
+		return r._ivName;
+	}
 
 	function showInterviewers() {
 		var t = new Date();
@@ -3323,10 +3380,6 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		for (var y = curFy; y >= curFy - 3; y--) {
 			fyOpts += '<option value="' + y + '">FY ' + cmpFyLabel(y) + '</option>';
 		}
-		var roundOpts = '<option value="">All Rounds</option>'
-			+ _meta.rounds.concat([IV_OTHER_ROUND]).map(function (k) {
-				return '<option value="' + escHtml(k) + '">' + escHtml(k) + '</option>';
-			}).join('');
 
 		$('#rpt-main').html(`
 			<div class="rpt-view-toolbar">
@@ -3334,24 +3387,24 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				<span class="rpt-view-title">Interviewers Data</span>
 				<span class="rpt-toolbar-label">Year:</span>
 				<select class="rpt-toolbar-date" id="iv-fy">${fyOpts}</select>
-				<select class="rpt-toolbar-date" id="iv-round">${roundOpts}</select>
-				<select class="rpt-toolbar-date" id="iv-type">
-					<option value="EDU">Education (RP &amp; ST)</option>
-					<option value="RP">Resource Person</option>
-					<option value="ST">School Teacher</option>
-					<option value="">All Role Types</option>
-				</select>
+				<div class="rpt-ms" id="iv-round" data-placeholder="All Rounds"></div>
+				<div class="rpt-ms" id="iv-state" data-placeholder="All States"></div>
+				<div class="rpt-ms" id="iv-dept" data-placeholder="All Departments"></div>
+				<div class="rpt-ms" id="iv-role" data-placeholder="All Roles"></div>
+				<div class="rpt-ms iv-ms-member" id="iv-member" data-placeholder="All Interviewers"></div>
 				<button class="rpt-btn-refresh" id="iv-refresh">&#x21bb; Refresh</button>
 				<span class="rpt-info" id="iv-info"></span>
 			</div>
 			<div class="rpt-tbl-wrap" id="iv-wrap"><div class="rpt-loading is-busy">Loading…</div></div>
 		`);
 
+		IV_MS_KEYS.forEach(function (k) {
+			_ivMs[k] = makeMultiselect($('#iv-' + k), applyIvFilters);
+		});
 		$('#rpt-back').on('click', showHub);
 		$('#iv-refresh').on('click', fetchInterviewerData);
 		$('#iv-fy').on('change', fetchInterviewerData);
-		$('#iv-round,#iv-type').on('change', applyIvFilters);
-		fetchInterviewerData();
+		loadSrcMasters(fetchInterviewerData);
 	}
 
 	function fetchInterviewerData() {
@@ -3363,6 +3416,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			callback: function (r) {
 				var msg = (r && r.message) || {};
 				_ivRounds = msg.rounds || _meta.rounds;
+				_ivMaster = msg.interviewers || [];
 				var seen = {};
 				_ivAllRows = [];
 				(msg.rows || []).forEach(function (row) {
@@ -3375,6 +3429,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 					row._q = ctQuarterOf(String(row.interview_date).slice(0, 10));
 					row._iv = row.interviewer || '';
 					row._ivName = (row.interviewer_name || '').trim() || row._iv || 'Not assigned';
+					// Only interviews of candidates in a Field department (same rule as the other reports).
+					if (!cvInFieldDept({ department: ivValOf(row, 'dept') })) return;
 					_ivAllRows.push(row);
 				});
 				applyIvFilters();
@@ -3385,24 +3441,43 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		});
 	}
 
+	// Each Round / State / Role list offers only the values left by every
+	// OTHER filter, so a choice never leads to an empty table. Department
+	// always lists every Field department, Rounds every workflow round and
+	// Interviewers the whole master list. setOptions() keeps a selection
+	// that is still in the new list.
 	function applyIvFilters() {
-		var roundF = $('#iv-round').val() || '';
-		var typeF = $('#iv-type').val() || '';
-		_ivViewRows = _ivAllRows.filter(function (r) {
-			if (roundF && r._round !== roundF) return false;
-			var col = getCol(r._role);
-			if (typeF === 'EDU' && col !== 'RP' && col !== 'ST') return false;
-			if ((typeF === 'RP' || typeF === 'ST') && col !== typeF) return false;
-			return true;
+		var base = _ivAllRows;
+		function passes(r, skip) {
+			return IV_MS_KEYS.every(function (k) {
+				if (k === skip) return true;
+				var sel = _ivMs[k].val();
+				return !sel.length || sel.indexOf(ivValOf(r, k)) !== -1;
+			});
+		}
+		IV_MS_KEYS.forEach(function (k) {
+			var set = {};
+			base.forEach(function (r) { if (passes(r, k)) set[ivValOf(r, k)] = true; });
+			// Interviewers: the full master list too, so any of them can be
+			// picked (one with no interviews here shows an empty table).
+			if (k === 'member') _ivMaster.forEach(function (n) { set[n] = true; });
+			if (k === 'dept') { _ivMs[k].setOptions((_srcDepts || []).slice()); return; }
+			if (k === 'round') { _ivMs[k].setOptions(_ivRounds.concat([IV_OTHER_ROUND])); return; }
+			_ivMs[k].setOptions(Object.keys(set).sort(function (a, b) { return a.localeCompare(b); }));
 		});
+		_ivViewRows = base.filter(function (r) { return passes(r, null); });
 		renderInterviewersBody();
 	}
 
 	function renderInterviewersBody() {
 		var fyStart = parseInt($('#iv-fy').val(), 10);
 		var yearLbl = 'Year ' + cmpFyLabel(fyStart);
-		var roundLbl = $('#iv-round').val() || 'All Rounds';
-		var typeLbl = $('#iv-type option:selected').text();
+		var roundSel = _ivMs.round.val();
+		var roundLbl = !roundSel.length ? 'All Rounds' : (roundSel.length === 1 ? roundSel[0] : roundSel.length + ' Rounds');
+		var typeLbl = 'All Departments';
+		var roleSel = _ivMs.role.val(), deptSel = _ivMs.dept.val();
+		if (roleSel.length) typeLbl = roleSel.length === 1 ? roleSel[0] : roleSel.length + ' Roles';
+		else if (deptSel.length) typeLbl = deptSel.length === 1 ? deptSel[0] : deptSel.length + ' Departments';
 
 		function uniq(rows, keyFn) {
 			var s = {};
@@ -3523,7 +3598,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'A slot = one scheduled interview; Averages = interviews per panel member in that period '
 			+ '(an interview with 2 panel members counts once in slots and once for each member). '
 			+ '"Not assigned" = interviews with no panel member saved on the schedule — not included in Averages. '
-			+ 'State = state of the job opening applied for. Click a number to see the list.'
+			+ 'State = state of the job opening applied for. Only candidates in the Field departments are counted. Click a number to see the list.'
 			+ '</div>';
 
 		if (!_ivViewRows.length) {
@@ -3538,9 +3613,9 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		$('#iv-info').text('Interviews: ' + uniq(_ivViewRows, byInterview).length
 			+ ' | Panel members: ' + members(_ivViewRows) + ' | Date: ' + frappe.datetime.now_date());
 
-		var ivCols = ['ID', 'Candidate', 'Round', 'Interview Date', 'Panel Member', 'Role', 'State', 'Candidate Status', 'Got past round'];
+		var ivCols = ['ID', 'Candidate', 'Round', 'Interview Date', 'Panel Member', 'Department', 'Role', 'State', 'Candidate Status', 'Got past round'];
 		var ivRow = function (r) {
-			return [r.name, r.applicants_name, r.interview_round, r.interview_date, r._ivName, r._role, r._state,
+			return [r.name, r.applicants_name, r.interview_round, r.interview_date, r._ivName, ivValOf(r, 'dept'), r._role, r._state,
 				r.application_status, r._round === IV_OTHER_ROUND ? '' : (r.selected ? 'Yes' : 'No')];
 		};
 		$('#iv-wrap').off('click.ivCell').on('click.ivCell', '.iv-cell', function () {

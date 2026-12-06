@@ -811,7 +811,13 @@ def get_interviewer_data(from_date, to_date):
 		r["selected"] = 1 if rank and passed[r.application_id or r.name] >= rank else 0
 		r["_state"] = (job_state(r.location, jo.get(r.job_title)) if r.frf
 			else job_state(r.fis_location))
-	return {"rows": rows, "rounds": [w[0] for w in WORKFLOW_ROUNDS]}
+	# Every interviewer on the master list, so the report's Interviewers
+	# filter offers them all, not only those with interviews this year.
+	interviewers = sorted({
+		(i.interviewer_name or "").strip() or i.name
+		for i in frappe.get_all("Interviewer Email List", fields=["name", "interviewer_name"])
+	})
+	return {"rows": rows, "rounds": [w[0] for w in WORKFLOW_ROUNDS], "interviewers": interviewers}
 
 
 # ── Cycle Time ────────────────────────────────────────────────────────────

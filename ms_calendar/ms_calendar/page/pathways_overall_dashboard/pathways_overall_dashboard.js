@@ -253,6 +253,8 @@ frappe.pages['pathways-overall-dashboard'].on_page_load = function (wrapper) {
 		single_column: true
 	});
 	wrapper.pod = new PathwaysOverallDashboard(page, wrapper);
+	// Leaving the page stops the Guide read-aloud.
+	$(wrapper).on('hide', () => { if (wrapper.pod && wrapper.pod.tts) wrapper.pod.tts.stop(); });
 };
 
 // Arriving from an applicant profile opened in a registration list / form
@@ -2899,17 +2901,75 @@ class PathwaysOverallDashboard {
 			[__('Read the cards'), __('Hover ⓘ for exactly what a card counts.')],
 			[__('Open the list'), __('Click any number to see the applicants.')]
 		];
-		const nav = S.map(x => ({ id: x.id, title: x.title })).concat([{ id: 'stages', title: __('Stages') }]);
+		const X = pod_explain_data();
+		const MADE = pod_made_data();
+		const TYPES = pod_gx_types();
+		const num = (i) => String(i).padStart(2, '0');
+		const nav = S.map(x => ({ id: x.id, title: x.title }))
+			.concat(X.map(x => ({ id: x.id, title: x.title })))
+			.concat([{ id: 'made', title: __('How the charts are made') }, { id: 'stages', title: __('Stages') }]);
+		// data-say = what the voice reads for that element (plain text; escaped in the attribute).
+		const say = (parts) => esc(parts.filter(Boolean).join('. ').replace(/\.\./g, '.'));
+		const listen_sec = `<button type="button" class="pod-gx-say pod-gx-say-sec" title="${esc(__('Read this section aloud'))}">${POD_GX_SPEAKER}${esc(__('Listen'))}</button>`;
+		const head = (id, i, title, lead, right) => `
+				<div class="pod-gd-head" data-say="${say([title, lead])}" data-label="${esc(title)}">
+					<div><span class="pod-gd-num">${num(i)}</span><h3>${esc(title)}</h3>
+						<p>${esc(lead)}</p></div>
+					<div class="pod-gd-head-tools">${right || ''}${listen_sec}</div>
+				</div>`;
 		const section = (x, i) => `
 			<section class="pod-gd-sec" id="pod-gd-${x.id}">
-				<div class="pod-gd-head">
-					<div><span class="pod-gd-num">${String(i + 1).padStart(2, '0')}</span><h3>${esc(x.title)}</h3>
-						<p>${esc(x.lead)}</p></div>
-					${x.go ? `<a class="pod-gd-go" data-go="${x.go}">${esc(__('Open {0}', [x.title]))} →</a>` : (x.action || '')}
-				</div>
-				<dl class="pod-gd-dl">${x.rows.map(([t, d]) => `<dt>${esc(t)}</dt><dd>${esc(d)}</dd>`).join('')}</dl>
+				${head(x.id, i + 1, x.title, x.lead, x.go ? `<a class="pod-gd-go" data-go="${x.go}">${esc(__('Open {0}', [x.title]))} →</a>` : (x.action || ''))}
+				<dl class="pod-gd-dl">${x.rows.map(([t, d]) => `<dt data-say="${say([t, d])}" data-label="${esc(t)}">${esc(t)}</dt><dd>${esc(d)}</dd>`).join('')}</dl>
 			</section>`;
+		const item = (it) => `
+			<article class="pod-gx-item" data-label="${esc(it.name)}"
+				data-say="${say([it.name, __('What it shows') + ': ' + it.shows, __('How it is made') + ': ' + it.how, __('How to read it') + ': ' + it.read])}">
+				<div class="pod-gx-top">${pod_gx_icon(it.type)}
+					<div class="pod-gx-name"><b>${esc(it.name)}</b><span class="pod-gx-type">${esc(TYPES[it.type] || '')}</span></div>
+					<button type="button" class="pod-gx-say pod-gx-say-one" title="${esc(__('Listen to this'))}" aria-label="${esc(__('Listen to {0}', [it.name]))}">${POD_GX_SPEAKER}</button>
+				</div>
+				<dl class="pod-gx-dl">
+					<dt>${esc(__('What it shows'))}</dt><dd>${esc(it.shows)}</dd>
+					<dt>${esc(__('How it is made'))}</dt><dd>${esc(it.how)}</dd>
+					<dt>${esc(__('How to read it'))}</dt><dd>${esc(it.read)}</dd>
+				</dl>
+			</article>`;
+		const xsection = (x, i) => `
+			<section class="pod-gd-sec" id="pod-gd-${x.id}">
+				${head(x.id, i, x.title, x.lead)}
+				${x.groups.map(g => `<div class="pod-gx-group">
+					<div class="pod-gx-group-head"><h4>${esc(g.title)}</h4>${g.go ? `<a class="pod-gd-go" data-go="${g.go}">${esc(__('Open'))} →</a>` : ''}</div>
+					<div class="pod-gx-grid">${g.items.map(item).join('')}</div>
+				</div>`).join('')}
+			</section>`;
+		const made = (i) => `
+			<section class="pod-gd-sec" id="pod-gd-made">
+				${head('made', i, __('How the charts are made'), __('The path every number takes, from the registration form to the chart on your screen.'))}
+				<ol class="pod-gx-flow">${MADE.flow.map(([t, d], n) => `<li data-say="${say([__('Step {0}', [n + 1]), t, d])}" data-label="${esc(t)}"><span>${n + 1}</span><b>${esc(t)}</b><small>${esc(d)}</small></li>`).join('')}</ol>
+				<div class="pod-gx-sub">${esc(__('Kinds of chart'))}</div>
+				<table class="pod-table pod-gx-tbl"><thead><tr><th>${esc(__('Chart'))}</th><th>${esc(__('Used for'))}</th><th>${esc(__('How to read it'))}</th></tr></thead>
+					<tbody>${MADE.types.map(([k, t, use, read]) => `<tr data-say="${say([t, __('Used for') + ': ' + use, read])}" data-label="${esc(t)}"><td>${pod_gx_icon(k)}${esc(t)}</td><td>${esc(use)}</td><td>${esc(read)}</td></tr>`).join('')}</tbody></table>
+				<div class="pod-gx-sub">${esc(__('The maths, with an example'))}</div>
+				<table class="pod-table pod-gx-tbl"><thead><tr><th>${esc(__('Measure'))}</th><th>${esc(__('Worked out as'))}</th><th>${esc(__('Example'))}</th></tr></thead>
+					<tbody>${MADE.maths.map(([t, f, ex]) => `<tr data-say="${say([t, f, __('For example') + ': ' + ex])}" data-label="${esc(t)}"><td>${esc(t)}</td><td>${esc(f)}</td><td>${esc(ex)}</td></tr>`).join('')}</tbody></table>
+			</section>`;
+		const tts_ok = 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
+		const rates = [[0.8, '0.8×'], [0.9, '0.9×'], [1, '1×'], [1.15, '1.15×'], [1.3, '1.3×']];
+		const player = tts_ok ? `
+			<div class="pod-gx-player" id="pod-gx-player">
+				<button type="button" class="btn btn-primary btn-sm pod-gx-all">${POD_GX_SPEAKER}${esc(__('Listen to the whole guide'))}</button>
+				<button type="button" class="btn btn-default btn-sm pod-gx-pause" disabled>${esc(__('Pause'))}</button>
+				<button type="button" class="btn btn-default btn-sm pod-gx-stop" disabled>${esc(__('Stop'))}</button>
+				<label for="pod-gx-rate">${esc(__('Speed'))}</label>
+				<select id="pod-gx-rate">${rates.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+				<label for="pod-gx-voice">${esc(__('Voice'))}</label>
+				<select id="pod-gx-voice"></select>
+				<span class="pod-gx-status" aria-live="polite">${esc(__('Click Listen on any section or card to hear it explained.'))}</span>
+			</div>` : `
+			<div class="pod-gx-player"><span class="pod-gx-nosupport">${esc(__('Read aloud is not available in this browser. Use Chrome or Edge to hear the guide.'))}</span></div>`;
 		$g.html(`
+			${player}
 			<header class="pod-gd-hero">
 				<div>
 					<div class="pod-gd-eyebrow">${esc(__('User guide'))}</div>
@@ -2927,14 +2987,16 @@ class PathwaysOverallDashboard {
 				</nav>
 				<div class="pod-gd-main">
 					${S.map(section).join('')}
+					${X.map((x, i) => xsection(x, S.length + 1 + i)).join('')}
+					${made(S.length + X.length + 1)}
 					<section class="pod-gd-sec" id="pod-gd-stages">
-						<div class="pod-gd-head"><div><span class="pod-gd-num">${String(S.length + 1).padStart(2, '0')}</span><h3>${esc(__('Stages'))}</h3>
-							<p>${esc(__('Every Application Status belongs to one stage. The Stage filter and the pills in every list use these.'))}</p></div></div>
+						${head('stages', S.length + X.length + 2, __('Stages'), __('Every Application Status belongs to one stage. The Stage filter and the pills in every list use these.'))}
 						<table class="pod-table pod-gd-stage-tbl"><thead><tr><th>${esc(__('Stage'))}</th><th>${esc(__('Means'))}</th></tr></thead>
-							<tbody>${STAGES.map(([st, d]) => `<tr><td>${this.stage_pill(__(st))}</td><td>${esc(d)}</td></tr>`).join('')}</tbody></table>
+							<tbody>${STAGES.map(([st, d]) => `<tr data-say="${say([st, d])}" data-label="${esc(__(st))}"><td>${this.stage_pill(__(st))}</td><td>${esc(d)}</td></tr>`).join('')}</tbody></table>
 					</section>
 				</div>
 			</div>`);
+		this.bind_guide_voice($g);
 		$g.find('.pod-gd-go').on('click', (e) => this.show_tab(String($(e.currentTarget).data('go'))));
 		$g.find('.pod-gd-ai').on('click', () => { this.show_tab('dash'); this.$root.find('#pod-ai-open').trigger('click'); });
 		$g.find('.pod-gd-cards').on('click', () => { if (this.data) this.open_guide(); });
@@ -2944,7 +3006,70 @@ class PathwaysOverallDashboard {
 		});
 	}
 
-	// ── Voice commands (2026-12-01) ─────────────────────────────────────────
+	// Guide read-aloud: the whole guide, one section or one card / chart. Every
+	// element with data-say is one stop; the one being read is highlighted.
+	bind_guide_voice($g) {
+		const $p = $g.find('#pod-gx-player');
+		if (!$p.length) return;
+		const esc = (v) => this.esc(v);
+		const $status = $p.find('.pod-gx-status'), $pause = $p.find('.pod-gx-pause'), $stop = $p.find('.pod-gx-stop');
+		const $voice = $p.find('#pod-gx-voice'), $rate = $p.find('#pod-gx-rate');
+		const idle = __('Click Listen on any section or card to hear it explained.');
+		const $hero = $g.find('.pod-gd-hero > div').first();
+		$hero.attr('data-label', __('Introduction')).attr('data-say', [__('Pathways Overall Dashboard user guide'), $hero.find('p').text()].join('. '));
+		const stops = ($scope) => $scope.find('[data-say]').toArray().map(el => ({ el, label: el.dataset.label || '', text: el.dataset.say || '' }));
+		let last = null;
+		const mark = (el) => {
+			if (el === last) return;
+			$g.find('.is-speaking').removeClass('is-speaking');
+			last = el;
+			if (!el) return;
+			el.classList.add('is-speaking');
+			const r = el.getBoundingClientRect();
+			if (r.top < 130 || r.bottom > window.innerHeight - 30) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+		};
+		const fill_voices = () => {
+			const vs = this.tts.voices(), cur = this.tts.voice();
+			$voice.html(vs.length
+				? vs.map(v => `<option value="${esc(v.name)}" ${cur && v.name === cur.name ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('')
+				: `<option value="">${esc(__('Browser default'))}</option>`);
+		};
+		if (this.tts) this.tts.stop(true);
+		this.tts = new PodSpeaker((ev, q) => {
+			if (ev === 'voices') { fill_voices(); return; }
+			if (ev === 'item') {
+				mark(q.el);
+				$status.html(`${esc(__('Reading {0} of {1}', [q.n + 1, q.total]))}: <b>${esc(q.label)}</b>`);
+				$pause.prop('disabled', false).text(__('Pause'));
+				$stop.prop('disabled', false);
+			} else if (ev === 'paused') {
+				$status.html(`${esc(__('Paused'))}: <b>${esc(q ? q.label : '')}</b>`);
+				$pause.text(__('Resume'));
+			} else if (ev === 'end') {
+				mark(null);
+				$status.text(idle);
+				$pause.prop('disabled', true).text(__('Pause'));
+				$stop.prop('disabled', true);
+			}
+		});
+		fill_voices();
+		$rate.val(String(this.tts.rate));
+		if ($rate.val() === null) $rate.val('1');
+		// A new speed / voice takes effect at once: the current piece starts again with it.
+		const restart = () => { if (this.tts.state === 'playing') { this.tts.pause(); this.tts.resume(); } };
+		$rate.on('change', () => { this.tts.set_rate(parseFloat($rate.val()) || 1); restart(); });
+		$voice.on('change', () => { this.tts.set_voice(String($voice.val() || '')); restart(); });
+		$p.find('.pod-gx-all').on('click', () => this.tts.play([{ el: $hero[0], label: __('Introduction'), text: $hero.attr('data-say') }].concat(stops($g.find('.pod-gd-main')))));
+		$pause.on('click', () => (this.tts.state === 'paused' ? this.tts.resume() : this.tts.pause()));
+		$stop.on('click', () => this.tts.stop());
+		$g.find('.pod-gx-say-sec').on('click', (e) => this.tts.play(stops($(e.currentTarget).closest('.pod-gd-sec'))));
+		$g.find('.pod-gx-say-one').on('click', (e) => {
+			const el = $(e.currentTarget).closest('[data-say]')[0];
+			if (el) this.tts.play([{ el, label: el.dataset.label || '', text: el.dataset.say || '' }]);
+		});
+	}
+
+	// ── Voice commands (2026-12-01)─────────────────────────────────────────
 	// Click the mic, say e.g. "open headcount", "show Field", "last 90 days",
 	// "compare with 2023-24", "download Excel", "ask how many joined". The
 	// browser turns speech into text (Chrome / Edge: Web Speech API, which
@@ -3323,6 +3448,7 @@ class PathwaysOverallDashboard {
 		// Analytics (period / unit) have their own filters, so the page filter bar steps aside on those.
 		$c.find('.pod-filters').prop('hidden', ['guide', 'headcount', 'insights'].includes(tab));
 		if (tab === 'guide') this.render_guide_tab();
+		else if (this.tts) this.tts.stop();
 		if (tab === 'insights') {
 			this.ins = this.ins || new PodInsights(this, $c.find('#pod-ins'));
 			this.ins.show();
@@ -5674,7 +5800,404 @@ const POD_CSS = `
 @container podpane (max-width: 1000px) { .pod-hc-grid { grid-template-columns:minmax(0,1fr); } .pod-hc-filters .pod-filter-row { grid-template-columns:repeat(2, minmax(0,1fr)); } }
 @container podpane (max-width: 560px) { .pod-hc-bar { grid-template-columns:minmax(0,1fr) 120px; } .pod-hc-track { grid-column:1 / -1; grid-row:2; } .pod-hc-filters .pod-filter-row { grid-template-columns:minmax(0,1fr); } }
 @media (prefers-reduced-motion: reduce) { .pod-hc-caret, .pod-hc-dept.is-flash td { transition:none; } }
+/* Guide: voice player + every card / chart explained (2026-12-04) */
+.pod-gx-player { position:sticky; top:56px; z-index:5; display:flex; align-items:center; gap:10px; flex-wrap:wrap; background:var(--bg);
+	border:1px solid var(--border); border-radius:10px; padding:10px 14px; margin-bottom:12px; box-shadow:var(--shadow); }
+.pod-gx-player .btn { display:inline-flex; align-items:center; gap:6px; }
+.pod-gx-player svg { width:14px; height:14px; }
+.pod-gx-player label { font-size:12px; color:var(--muted); margin:0 0 0 6px; }
+.pod-gx-player select { font-size:12.5px; height:28px; padding:0 6px; border:1px solid var(--border); border-radius:6px; background:var(--bg); color:var(--text); max-width:220px; }
+.pod-gx-status { font-size:12.5px; color:var(--text-2); margin-left:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:420px; }
+.pod-gx-status b { color:var(--text); font-weight:650; }
+.pod-gx-nosupport { font-size:12.5px; color:var(--muted); }
+.pod-guide-tab .pod-gd-nav { top:124px; }
+.pod-guide-tab .pod-gd-sec { scroll-margin-top:124px; }
+.pod-gx-say { flex:none; display:inline-flex; align-items:center; justify-content:center; width:28px; height:28px; padding:0; border:1px solid var(--border);
+	border-radius:6px; background:var(--bg); color:var(--text-2); cursor:pointer; }
+.pod-gx-say:hover { background:var(--bg-soft); color:var(--brand); border-color:var(--brand); }
+.pod-gx-say svg { width:14px; height:14px; }
+.pod-gx-say-sec { width:auto; padding:0 10px; gap:6px; font-size:12.5px; font-weight:600; }
+.pod-gd-head-tools { display:flex; align-items:center; gap:10px; flex:none; }
+.pod-gx-group { margin-top:16px; }
+.pod-gx-group:first-of-type { margin-top:4px; }
+.pod-gx-group-head { display:flex; align-items:center; justify-content:space-between; gap:12px; padding-bottom:6px; margin-bottom:10px; border-bottom:1px solid var(--border-soft); }
+.pod-gx-group-head h4 { font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:0; }
+.pod-gx-grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; }
+.pod-gx-item { border:1px solid var(--border); border-radius:8px; padding:12px 14px; background:var(--bg); scroll-margin-top:130px;
+	transition:border-color .15s ease, background-color .15s ease; }
+.pod-gx-top { display:flex; align-items:flex-start; gap:10px; margin-bottom:8px; }
+.pod-gx-ico { flex:none; width:40px; height:28px; color:var(--brand); }
+.pod-gx-ico svg { width:40px; height:28px; display:block; }
+.pod-gx-name { flex:1; min-width:0; }
+.pod-gx-name b { display:block; font-size:14px; color:var(--text); line-height:1.3; }
+.pod-gx-type { display:block; font-size:11.5px; color:var(--muted); margin-top:2px; }
+.pod-gx-dl { display:grid; grid-template-columns:118px minmax(0,1fr); margin:0; }
+.pod-gx-dl dt, .pod-gx-dl dd { margin:0; padding:5px 0; font-size:12.5px; line-height:1.5; border-top:1px solid var(--border-soft); }
+.pod-gx-dl dt { font-weight:650; color:var(--muted); padding-right:10px; }
+.pod-gx-dl dd { color:var(--text-2); }
+.pod-gx-flow { list-style:none; margin:0 0 14px; padding:0; display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); border:1px solid var(--border); border-radius:8px; }
+.pod-gx-flow li { padding:12px; border-right:1px solid var(--border-soft); position:relative; scroll-margin-top:130px; transition:background-color .15s ease; }
+.pod-gx-flow li:last-child { border-right:0; }
+.pod-gx-flow li > span { display:inline-flex; width:22px; height:22px; border-radius:50%; border:1.5px solid var(--brand); color:var(--brand); font-size:11.5px; font-weight:700; align-items:center; justify-content:center; }
+.pod-gx-flow b { display:block; font-size:13px; color:var(--text); margin:6px 0 3px; }
+.pod-gx-flow small { display:block; font-size:12px; color:var(--text-2); line-height:1.45; }
+.pod-gx-sub { font-size:12px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--muted); margin:16px 0 8px; }
+.pod-gx-tbl td { white-space:normal !important; max-width:none !important; vertical-align:top; font-size:12.5px; }
+.pod-gx-tbl td:first-child { width:190px; font-weight:600; color:var(--text); }
+.pod-gx-tbl .pod-gx-ico { display:inline-block; vertical-align:middle; margin-right:8px; width:32px; height:22px; }
+.pod-gx-tbl .pod-gx-ico svg { width:32px; height:22px; }
+.pod-gx-tbl tr { scroll-margin-top:130px; }
+.pod-guide-tab .is-speaking { background:#F2F7FC !important; border-color:var(--brand) !important; }
+.pod-gd-dl dt.is-speaking + dd { background:#F2F7FC; }
+:root[data-theme="dark"] .pod-guide-tab .is-speaking, :root[data-theme="dark"] .pod-gd-dl dt.is-speaking + dd { background:#22324A !important; }
+@container podpane (max-width: 1200px) { .pod-gx-flow { grid-template-columns:repeat(4, minmax(0,1fr)); } .pod-gx-flow li { border-bottom:1px solid var(--border-soft); } }
+@container podpane (max-width: 1000px) { .pod-gx-grid { grid-template-columns:minmax(0,1fr); } }
+@container podpane (max-width: 620px) { .pod-gx-flow { grid-template-columns:minmax(0,1fr); } .pod-gx-flow li { border-right:0; }
+	.pod-gx-dl { grid-template-columns:minmax(0,1fr); } .pod-gx-dl dt { padding-bottom:0; } .pod-gx-dl dd { border-top:0; } .pod-gx-status { max-width:100%; margin-left:0; } }
+@media (prefers-reduced-motion: reduce) { .pod-gx-item, .pod-gx-flow li { transition:none; } }
 `;
+
+// ════════════════════════════════════════════════════════════════════════
+// Guide tab: every card and chart explained + read aloud (2026-12-04)
+//
+// pod_explain_data() is the one place that says, for each card and chart on
+// the dashboard: what it shows, how it is made (data → rule → picture) and
+// how to read it. The Guide tab renders it, and PodSpeaker reads any part of
+// the guide aloud with the browser's own speech (window.speechSynthesis —
+// nothing is sent to our server; voices depend on the browser / computer).
+// Keep the texts in step with the card / chart code when either changes.
+// ════════════════════════════════════════════════════════════════════════
+
+// Small flat pictures of each kind of card / chart (40 × 28).
+const POD_GX_ICONS = {
+	card: '<rect x="3" y="3" width="34" height="22" rx="3" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="8" y="8" width="12" height="3" rx="1" fill="currentColor" opacity=".45"/><rect x="8" y="14" width="18" height="6" rx="1" fill="currentColor"/>',
+	kpi: '<rect x="2" y="5" width="11" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="15" y="5" width="11" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="28" y="5" width="10" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="5" y="15" width="5" height="4" fill="currentColor"/><rect x="18" y="15" width="5" height="4" fill="currentColor"/><rect x="31" y="15" width="4" height="4" fill="currentColor"/>',
+	donut: '<circle cx="20" cy="14" r="9.5" fill="none" stroke="currentColor" stroke-width="5" opacity=".3"/><path d="M20 4.5a9.5 9.5 0 0 1 9 12.6" fill="none" stroke="currentColor" stroke-width="5"/>',
+	vbars: '<path d="M4 25h32" stroke="currentColor" stroke-width="1.2" opacity=".5"/><rect x="7" y="13" width="5" height="12" fill="currentColor"/><rect x="15" y="6" width="5" height="19" fill="currentColor" opacity=".75"/><rect x="23" y="16" width="5" height="9" fill="currentColor"/><rect x="31" y="10" width="5" height="15" fill="currentColor" opacity=".75"/>',
+	stacked: '<path d="M4 25h32" stroke="currentColor" stroke-width="1.2" opacity=".5"/><rect x="7" y="14" width="5" height="11" fill="currentColor"/><rect x="7" y="9" width="5" height="5" fill="currentColor" opacity=".4"/><rect x="15" y="11" width="5" height="14" fill="currentColor"/><rect x="15" y="5" width="5" height="6" fill="currentColor" opacity=".4"/><rect x="23" y="17" width="5" height="8" fill="currentColor"/><rect x="23" y="13" width="5" height="4" fill="currentColor" opacity=".4"/><rect x="31" y="13" width="5" height="12" fill="currentColor"/><rect x="31" y="8" width="5" height="5" fill="currentColor" opacity=".4"/><path d="M4 12h32" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2"/>',
+	hbars: '<path d="M5 3v22" stroke="currentColor" stroke-width="1.2" opacity=".5"/><rect x="5" y="5" width="28" height="4" fill="currentColor"/><rect x="5" y="12" width="20" height="4" fill="currentColor" opacity=".75"/><rect x="5" y="19" width="12" height="4" fill="currentColor" opacity=".5"/>',
+	hstacked: '<path d="M5 3v22" stroke="currentColor" stroke-width="1.2" opacity=".5"/><rect x="5" y="5" width="18" height="4" fill="currentColor"/><rect x="23" y="5" width="10" height="4" fill="currentColor" opacity=".4"/><rect x="5" y="12" width="12" height="4" fill="currentColor"/><rect x="17" y="12" width="8" height="4" fill="currentColor" opacity=".4"/><rect x="5" y="19" width="7" height="4" fill="currentColor"/><rect x="12" y="19" width="4" height="4" fill="currentColor" opacity=".4"/>',
+	map: '<path d="M14 3l7 2 4 5-2 4 3 3-5 8-4-3-2-6-5-2 1-6z" fill="currentColor" opacity=".35" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><circle cx="18" cy="12" r="2" fill="currentColor"/><rect x="29" y="8" width="8" height="3" fill="currentColor"/><rect x="29" y="14" width="6" height="3" fill="currentColor" opacity=".7"/><rect x="29" y="20" width="4" height="3" fill="currentColor" opacity=".45"/>',
+	table: '<rect x="3" y="3" width="34" height="22" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3 10h34M3 17h34M15 3v22" stroke="currentColor" stroke-width="1.2" opacity=".6"/>',
+	list: '<rect x="3" y="3" width="34" height="22" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="9" cy="10" r="1.6" fill="currentColor"/><circle cx="9" cy="17" r="1.6" fill="currentColor"/><path d="M13 10h18M13 17h14" stroke="currentColor" stroke-width="1.6"/>',
+	timeline: '<path d="M5 14h30" stroke="currentColor" stroke-width="1.4" opacity=".5"/><circle cx="8" cy="14" r="3" fill="currentColor"/><circle cx="18" cy="14" r="3" fill="currentColor" opacity=".75"/><circle cx="28" cy="14" r="3" fill="currentColor" opacity=".5"/><path d="M8 7v4M18 17v4M28 7v4" stroke="currentColor" stroke-width="1.4"/>',
+	rule: '<rect x="3" y="4" width="10" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M13 8h6l3 6h-6M22 14h4" stroke="currentColor" stroke-width="1.4" fill="none"/><rect x="26" y="10" width="11" height="8" rx="1.5" fill="currentColor" opacity=".8"/><rect x="26" y="20" width="11" height="5" rx="1.5" fill="currentColor" opacity=".4"/>'
+};
+const pod_gx_icon = (k) => `<span class="pod-gx-ico" aria-hidden="true"><svg viewBox="0 0 40 28">${POD_GX_ICONS[k] || POD_GX_ICONS.card}</svg></span>`;
+const POD_GX_SPEAKER = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M11 5 6 9H3v6h3l5 4V5Zm4.5 3.5a5 5 0 0 1 0 7l-1.4-1.4a3 3 0 0 0 0-4.2l1.4-1.4Zm2.8-2.8a9 9 0 0 1 0 12.6l-1.4-1.4a7 7 0 0 0 0-9.8l1.4-1.4Z"/></svg>';
+
+function pod_gx_types() {
+	return {
+		card: __('Card'), kpi: __('Number boxes'), donut: __('Donut chart'), vbars: __('Column chart'),
+		stacked: __('Stacked column chart + average line'), hbars: __('Bar chart (ranked)'), hstacked: __('Stacked bar chart'),
+		map: __('India map + stacked bar chart'), table: __('Table'), list: __('List popup'), timeline: __('Timeline popup'), rule: __('Counting rule')
+	};
+}
+
+// Every card and chart: [type, name, what it shows, how it is made, how to read it].
+function pod_explain_data() {
+	const I = (type, name, shows, how, read) => ({ type, name, shows, how, read });
+	return [
+		{ id: 'cards', title: __('Every card explained'), lead: __('What each card counts, how the number is worked out, and what to do with it.'), groups: [
+			{ title: __('Dashboard · top cards'), go: 'dash', items: [
+				I('card', __('Total Applicants'), __('Everyone who applied in the chosen period, across all units. It is always 100%.'),
+					__('The dashboard counts the registrations on each unit\'s registration form: Field, Health, Grants (Philanthropy), Azim Premji Scholarship and Enablers (Finance Fellowship applicants included). A registration counts when its application date (or, when that is empty, the day the record was created) is between Applied from and To and it matches every filter. Only records you are allowed to open are counted.'),
+					__('The six cards next to it split this number. Each applicant is in exactly one of them, so their percentages always add up to 100. Click it to show all the cards.')),
+				I('card', __('Total New Applicants'), __('Applicants whose CV nobody has screened yet.'),
+					__('The Application Status is still a new status, such as New Applicant or Application Received. The % is New ÷ Total Applicants.'),
+					__('A high number means CVs are waiting to be screened: work for the team.')),
+				I('card', __('Total Select'), __('Applicants who cleared a round and are waiting for the next one to start.'),
+					__('The status says they were selected or shortlisted at a round: CV Shortlist, Test Select, Recruiter Round Select, Functional Round Select or Final Round Select, and they have not moved on yet.'),
+					__('Click it to see one card per round and a table per unit; the round cards add up to Total Select. These applicants need their next step scheduled.')),
+				I('card', __('Total Reject'), __('Applicants whose journey ended without being selected.'),
+					__('Every status in the Not selected stage: any Reject, Regret or No Show status, Not Selected, Offer Declined, Not Joined, Duplicate, Blocklisted, Application Withdrawn and Offer Revoked.'),
+					__('Click it to see where they dropped out: 10 step cards (CV, Test, Recruiter Round, Functional Round, Final Round, No Show, Documents / Fitment, Offer Declined, Addendum Declined / Not Joined, Other). The steps add up to Total Reject.')),
+				I('card', __('Total In Process'), __('Applicants inside a test or interview round with no result yet.'),
+					__('The status is a test, round or interview status without a result, On Hold, Talent Pool or another open status before the offer. The grey line under the number adds the interviews on the Interview Schedule (cancelled ones left out) and how many held interviews still have no feedback form.'),
+					__('Click it to see which round each one is in, the interviews today and in the next 7 days, and the feedback still pending, per unit.')),
+				I('card', __('Total Offer Process'), __('Applicants between document collection and joining.'),
+					__('The status is Document Collection, Fitment, Compensation, Offer Sent, Offer Accepted, Addendum, Pre-joining or IT Email, and not Joined yet.'),
+					__('Click it to see the offer and onboarding cards in pairs (for example Offer Sent | Offer Not Sent) and find the step that is stuck.')),
+				I('card', __('Total Joined'), __('Applicants who have joined.'),
+					__('The status is Joined, or the ERP ID stage (ERP ID Created / Not Created).'),
+					__('This is the end of the funnel. Compare it with Planned on the Headcount tab to see how much of the plan is filled.')),
+				I('rule', __('How a status picks its card'), __('The rule that makes the six cards add up to 100% with no one counted twice.'),
+					__('Each applicant\'s Application Status today is checked in this order, and the first match wins: 1 New stage → New. 2 Not selected stage → Reject. 3 Joined or ERP ID → Joined. 4 Documents, compensation, offer or onboarding → Offer Process. 5 A round result with select or shortlist in it → Select. 6 Everything else → In Process.'),
+					__('Percentages have one decimal and are rounded so they add up to exactly 100.0: the leftover tenths go to the cards with the largest remainders.')),
+				I('list', __('View list (any card)'), __('The applicants behind a card.'),
+					__('The same rule as the card, run again in the database: every row, paged and sorted there (no row limit), with one box per unit at the top. Export CSV downloads all of them.'),
+					__('The count in the list always matches the card. Click a unit box to narrow the list, or a name to open the applicant.'))
+			] },
+			{ title: __('Headcount · cards'), go: 'headcount', items: [
+				I('card', __('Planned'), __('How many people the plan for the financial year says to hire.'),
+					__('The sum of the Headcount Plan rows (one plan per unit per year, typed per department) for the units and departments chosen.'),
+					__('It is the base for the other Headcount percentages.')),
+				I('card', __('Offers YTD'), __('Applicants of this financial year who reached the offer stage.'),
+					__('Application date between 1 April and 31 March, and a status today of offer sent, accepted, declined, onboarding or joined. The % is Offers ÷ Planned (units with applicant data).'),
+					__('YTD means year to date. Offers well below the plan late in the year means hiring is behind.')),
+				I('card', __('Joined YTD'), __('Applicants of this financial year who have joined.'),
+					__('Status Joined or the ERP ID stage. The % is Joined ÷ Planned, so it shows how much of the plan is filled.'),
+					__('100% means the plan is filled.')),
+				I('card', __('Declines YTD'), __('Offers lost this year.'),
+					__('Applicants of this financial year who declined the offer or did not join. The % is Declines ÷ Offers YTD.'),
+					__('A rising share means offers are not landing: check compensation, location or the time to offer.')),
+				I('card', __('Open positions'), __('Positions still to fill.'),
+					__('For every department: Planned − Joined, never below 0, then added up. A department that joined more than planned does not hide the gap of another.'),
+					__('Click it to list the departments that are behind.')),
+				I('card', __('Not started'), __('Departments with a plan and no offer yet.'),
+					__('Departments with a planned headcount above 0 and no offer yet this financial year.'),
+					__('These need hiring to start. Click it to list them.'))
+			] },
+			{ title: __('Timeline'), go: 'timeline', items: [
+				I('card', __('Timeline cards'), __('The same groups as the Dashboard top cards.'),
+					__('Counted with exactly the same rule as the top cards, for the filters at the top of the page.'),
+					__('Click a card to list that group below; the list tools (sort, programme, stage, status, days in pipeline) narrow it further.')),
+				I('timeline', __('Applicant timeline'), __('One applicant\'s journey from start to end.'),
+					__('Built from the registration date, every Application Status change (the record\'s change history and the status log, shown once when both hold the same change), the interviews on the Interview Schedule and the feedback forms submitted, put in date order. The person who made each change is shown by name.'),
+					__('Read it top to bottom: what happened, when, and who did it.'))
+			] }
+		] },
+		{ id: 'charts', title: __('Every chart explained'), lead: __('What each chart shows, how it is drawn from the data, and how to read it.'), groups: [
+			{ title: __('Recruitment Analytics · part 1 · Analytics & Hiring Funnel'), go: 'insights', items: [
+				I('kpi', __('Number boxes at the top'), __('Six headline numbers for the period and unit chosen.'),
+					__('Total applications = registrations in the period. Average registrations = applications ÷ months (÷ days for periods under 60 days). Time to hire = median days from application to offer. Interview → offer = median days from the first interview to the offer. Offer → IT team = median days from the offer to the IT email. Recruiters = people who changed a status in the period.'),
+					__('Hover a box for its ⓘ; click Total applications for the list.')),
+				I('donut', __('1 · Application distribution across units'), __('Each unit\'s share of all applications in the period.'),
+					__('Registrations whose application date is in the period are counted per unit. Each slice = that unit\'s count ÷ the total, and the centre shows the total. Jobs = the different role + job code pairs applied for. Average per unit = all applications ÷ the units shown.'),
+					__('A bigger slice means more applications. The key point names the biggest unit and how many times the average it is. Click a unit for its details.')),
+				I('vbars', __('2 · Time to hire'), __('How many days each hiring step takes, per unit.'),
+					__('For every offer made in the period, three gaps are measured: application → offer, first interview (not cancelled) → offer, and offer → IT Email Sent. The offer day is the first time the Application Status changed to an offer status, read from the record\'s change history; without one, the offer date on the Offer Letter or Field Document Collection, else the day the record was last updated (marked as an estimate). Each column is the median of those gaps.'),
+					__('A taller column means slower. Median = half the offers were quicker and half slower, so one very slow case does not distort it.')),
+				I('stacked', __('3 · Candidate registration average'), __('Registrations per month for the financial year, unit by unit.'),
+					__('Registrations are grouped by the month of their application date, from 1 April to the last day of the period. Each column is one month and each coloured block in it is one unit. The dashed line is the average per month = all registrations ÷ months shown (the current month counts even if it is not over).'),
+					__('Columns above the dashed line are busy months; below it are quiet months. Click a block for that unit\'s list for that month.')),
+				I('hbars', __('4 · Most applied unit / jobs'), __('Units ranked by applications, each with its most applied job. When one unit is chosen, its top 10 jobs.'),
+					__('Registrations in the period grouped by unit (or by role + job code), sorted from the highest. Bar length = applications; the % is the share of all applications.'),
+					__('The top bar has the most demand. Click a unit to see all its jobs.')),
+				I('hbars', __('5 · Least applied unit / jobs'), __('The same ranking from the lowest.'),
+					__('The same counts as chart 4, sorted from the fewest applications.'),
+					__('Openings at the top may need more promotion or a wider source.')),
+				I('vbars', __('6 · Age group distribution'), __('How many applicants are in each age group.'),
+					__('Age at the application date, from the Age field, else worked out from the date of birth. Ages outside 18–75 count as not given. Shares are of applicants with a known age; a form without age or date of birth is named in the ⓘ.'),
+					__('The tallest column is the most common age group. Click a column for its list.')),
+				I('hbars', __('7 · Recruiter performance'), __('For each person who moved applicants in the period: handled, moved forward, rejected, offers, joined, conversion and speed.'),
+					__('Read from every Application Status change made in the period; whoever made the change is the recruiter. Moved forward = changed to a status that is not New, On Hold or a reject. Offers released = moved into an offer status. Conversion = offers ÷ handled. Median response = days since the applicant\'s previous status change. Administrator and Guest (automatic changes) are left out.'),
+					__('Green = moved forward, red = rejected, amber = offers. Click a recruiter for their detail.'))
+			] },
+			{ title: __('Recruitment Analytics · part 2 · Offer Stage Analytics'), go: 'insights', items: [
+				I('kpi', __('Number boxes at the top'), __('Offers made in the period and where they stand.'),
+					__('Offers released, Offered (awaiting a reply), Accepted, Declined / not joined and Joined: the last four never overlap and add up to all offers. Acceptance rate = (Accepted + Joined) ÷ (Accepted + Joined + Declined); offers still waiting are left out.'),
+					__('Click a box to list those offers.')),
+				I('vbars', __('1 · Number of offers'), __('Offers made in the period, per unit.'),
+					__('An offer counts on its offer day: the first change of the Application Status into an offer status (same rule as Time to hire).'),
+					__('Taller = more offers. Click a unit for its offers.')),
+				I('donut', __('2 · Offer status distribution'), __('Where each offer stands today.'),
+					__('Each offer is put in one group by its status today: Offered = no answer yet, Accepted = accepted and onboarding, Declined = declined or did not join, Joined = joined or ERP ID. Slice = group ÷ all offers.'),
+					__('Amber = waiting, blue = accepted, red = declined, green = joined. Click a slice for its list.')),
+				I('vbars', __('3 · Gender distribution'), __('The gender of candidates who were made an offer, per unit.'),
+					__('Gender from the registration form; shares are of offers with a gender filled in. A form that does not ask for gender is named under the chart.'),
+					__('Compare the columns of each unit. Click a column for the list.')),
+				I('vbars', __('4 · Median offer cycle'), __('Median days from application to offer, and from offer to the candidate\'s answer, per unit.'),
+					__('Application → offer: application date to the offer day. Offer → answer: offer day to the change to accepted, declined or joined, or the acceptance / rejection date on the offer letter. Offers still waiting are not counted in the second number.'),
+					__('Dark = application to offer, light = offer to answer. Lower is faster.')),
+				I('hstacked', __('5 · Source of information'), __('Every source on the registration form, with applicants and offers.'),
+					__('Every choice of the "how did you hear about us" field on the registration forms of the units shown is listed, also those nobody picked. Applicants = registrations in the period; Offers = offers made in the period. Each bar is split by unit.'),
+					__('Longest bar = the source that brings the most offers. Grey rows brought no offer. Click a source for its offers.')),
+				I('hstacked', __('6 · Department'), __('Every department of the units shown, with applicants and offers.'),
+					__('Every Recruitment Department of the units shown is listed, also those with no applicants. Applicants = registrations in the period; Offers = offers made in the period, by the department on the registration.'),
+					__('Longest bar = the department with the most offers. Grey rows have no offer. Click a department for its offers.')),
+				I('map', __('7 · Posting location'), __('Where the candidates who got an offer will be posted.'),
+					__('The location on the Offer Letter (partner, job or work location); without an Offer Letter, the location on the registration (marked R). The state is read from the location text. The map shades each state by its offers (darker = more); the bars show the 15 most common locations, split by unit, the rest as Other.'),
+					__('Hover a state for its count; click a location for its list.'))
+			] },
+			{ title: __('Headcount · charts and tables'), go: 'headcount', items: [
+				I('hbars', __('Plan vs joined'), __('For each unit, the plan against the people joined.'),
+					__('Light bar = Planned (Headcount Plan); dark bar = Joined YTD, counted the same way as the cards.'),
+					__('The gap between the bars is what is still to hire. Click a unit to narrow the tab to it.')),
+				I('list', __('Biggest gaps'), __('The departments with the most positions still open.'),
+					__('Planned − Joined for every department (never below 0), sorted from the largest.'),
+					__('Start with the top of the list.')),
+				I('table', __('This year vs last year'), __('The same numbers for two financial years side by side.'),
+					__('HC Plan, Total Applicants, Offer Accepted, Offer Declined, Total Joined and Pending, each counted for both years, with the change between them. Compare with picks any other year.'),
+					__('▲ / ▼ show the direction; green = better, red = worse. — means that year has no plan.')),
+				I('table', __('Plan table'), __('Unit → department, with roles, planned, offers, joined, open and % filled.'),
+					__('% filled = Joined ÷ Planned. Status: Not started, In progress, Filled, Over plan, Not in the plan or Plan only.'),
+					__('Click an HC Plan number to open that unit\'s plan; Download Excel gives the same table.'))
+			] }
+		] }
+	];
+}
+
+// "How the charts are made": the path from the form to the picture.
+function pod_made_data() {
+	return {
+		flow: [
+			[__('Source'), __('Each unit\'s registration form: Application Status, application date, unit, role, job code, gender, source, location, age. Also the Interview Schedule, feedback forms, Offer Letters, the Headcount Plan and each record\'s change history.')],
+			[__('Your access'), __('The same list query Frappe uses for your list views, so you only count what you are allowed to open.')],
+			[__('Count in the database'), __('One grouped count per unit (per status, month, job…). Only counts come back for a chart, not names.')],
+			[__('Sort into groups'), __('Fixed rules put each status into a card or step; dates from the change history give the days.')],
+			[__('Keep for a moment'), __('Results are kept 90 seconds (Dashboard) or 10 minutes (Recruitment Analytics) so the page is fast. Refresh fetches fresh numbers.')],
+			[__('Draw in your browser'), __('The page draws each chart (SVG) from the numbers: bar length and slice size are in proportion to the count. Hover shows the exact number.')],
+			[__('Click → list'), __('A click runs the same rule again for the list of applicants, so the list count matches the chart. Excel, PPT and PDF use the same numbers.')]
+		],
+		types: [
+			['donut', __('Donut chart'), __('Parts of one whole: units, offer status.'), __('Slice size = share; the centre shows the total.')],
+			['vbars', __('Column chart'), __('Comparing groups side by side: units, age groups.'), __('Taller = more (or slower, for days).')],
+			['stacked', __('Stacked columns + dashed line'), __('A total and who it came from, over months.'), __('Whole column = month total; coloured blocks = units; dashed line = average.')],
+			['hbars', __('Bar chart (ranked)'), __('Rankings with long names: units, jobs, recruiters.'), __('The longest bar is at the top.')],
+			['hstacked', __('Stacked bar chart'), __('A ranking split by unit: sources, locations.'), __('Whole bar = total; each colour = one unit.')],
+			['map', __('India map'), __('Where offers are posted.'), __('Darker state = more offers.')],
+			['card', __('Card'), __('One number and its share.'), __('The % says of what; the ⓘ gives the exact rule.')]
+		],
+		maths: [
+			[__('Share %'), __('Part ÷ total × 100.'), __('250 of 1,000 applicants = 25%.')],
+			[__('Average'), __('Sum ÷ how many.'), __('5, 8, 12, 30 and 90 days: 145 ÷ 5 = 29 days.')],
+			[__('Median'), __('The middle value once sorted: half are lower, half higher.'), __('5, 8, 12, 30, 90 days: the middle one is 12 days. The one slow case (90) does not pull it up the way it pulls the average to 29.')],
+			[__('Conversion'), __('Offers released ÷ applicants handled.'), __('10 offers from 200 handled = 5%.')],
+			[__('Acceptance rate'), __('(Accepted + Joined) ÷ (Accepted + Joined + Declined).'), __('40 accepted + 20 joined, 15 declined: 60 ÷ 75 = 80%.')]
+		]
+	};
+}
+
+// Text → words that sound right when read aloud.
+function pod_speech_text(s) {
+	return String(s || '')
+		.replace(/\b(?:its|the|an?)\s+(?:ⓘ|\(i\))/g, 'the info icon')
+		.replace(/ⓘ|\(i\)/g, 'the info icon')
+		.replace(/▲ \/ ▼/g, 'up and down arrows')
+		.replace(/\s*→\s*/g, ' to ')
+		.replace(/\s*÷\s*/g, ' divided by ')
+		.replace(/\s*[−]\s*/g, ' minus ')
+		.replace(/\s*×\s*/g, ' times ')
+		.replace(/\s\+\s/g, ' plus ')
+		.replace(/\s=\s/g, ' equals ')
+		.replace(/(\d)\s*–\s*(\d)/g, '$1 to $2')
+		.replace(/\s*[—–]\s*/g, ', ')
+		.replace(/\s*·\s*/g, ', ')
+		.replace(/\s*\|\s*/g, ' and ')
+		.replace(/([A-Za-z]) \/ ([A-Za-z])/g, '$1 or $2')
+		.replace(/\bYTD\b/g, 'year to date')
+		.replace(/\bHC\b/g, 'headcount')
+		.replace(/\bPPT\b/g, 'PowerPoint')
+		.replace(/\bSVG\b/g, 'a drawing')
+		.replace(/\bR(\d)\b/g, 'round $1')
+		.replace(/(\d)%/g, '$1 percent')
+		.replace(/\(\s+/g, '(')
+		.replace(/\s+\)/g, ')')
+		.replace(/\s+([,.;:])/g, '$1')
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
+// Reads a queue of [{el, label, text}] aloud, one short piece at a time (Chrome stops
+// long utterances after ~15 s). Pause = stop at the current piece and start it again
+// on Resume — more reliable across browsers than speechSynthesis.pause().
+class PodSpeaker {
+	constructor(on_change) {
+		this.ok = typeof window !== 'undefined' && 'speechSynthesis' in window && typeof window.SpeechSynthesisUtterance === 'function';
+		this.on_change = on_change || (() => {});
+		this.queue = [];
+		this.i = 0;
+		this.state = 'idle';
+		this.run = 0;
+		this.rate = 1;
+		this.voice_name = '';
+		try {
+			this.rate = parseFloat(localStorage.getItem('pod_tts_rate')) || 1;
+			this.voice_name = localStorage.getItem('pod_tts_voice') || '';
+		} catch (e) { /* storage blocked */ }
+		if (this.ok) speechSynthesis.addEventListener('voiceschanged', () => this.on_change('voices'));
+	}
+
+	// English voices, Indian English first.
+	voices() {
+		if (!this.ok) return [];
+		const rank = (v) => (/en[-_]IN/i.test(v.lang) ? 0 : /en[-_]GB/i.test(v.lang) ? 1 : 2);
+		return speechSynthesis.getVoices().filter(v => /^en/i.test(v.lang))
+			.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name));
+	}
+
+	voice() {
+		const vs = this.voices();
+		return vs.find(v => v.name === this.voice_name) || vs[0] || null;
+	}
+
+	set_voice(name) { this.voice_name = name; try { localStorage.setItem('pod_tts_voice', name); } catch (e) { /* storage blocked */ } }
+	set_rate(r) { this.rate = r; try { localStorage.setItem('pod_tts_rate', String(r)); } catch (e) { /* storage blocked */ } }
+
+	// Sentences, joined back into pieces of at most ~220 characters.
+	static pieces(text) {
+		const out = [];
+		let cur = '';
+		const push = (s) => {
+			if ((cur + ' ' + s).trim().length > 220 && cur) { out.push(cur.trim()); cur = ''; }
+			cur += ' ' + s;
+		};
+		String(text).split(/(?<=[.!?:;])\s+/).forEach(sentence => {
+			if (sentence.length <= 220) push(sentence);
+			else sentence.split(/(?<=,)\s+/).forEach(push);
+		});
+		if (cur.trim()) out.push(cur.trim());
+		return out;
+	}
+
+	play(items) {
+		if (!this.ok) return;
+		this.stop(true);
+		this.queue = [];
+		items.forEach((it, n) => PodSpeaker.pieces(pod_speech_text(it.text)).forEach(p => this.queue.push({ ...it, n, total: items.length, piece: p })));
+		this.i = 0;
+		this.go();
+	}
+
+	go() {
+		this.state = 'playing';
+		const run = ++this.run;
+		// A short wait after cancel(): Chrome may drop an utterance queued at once.
+		setTimeout(() => this.next(run), 60);
+	}
+
+	next(run) {
+		if (run !== this.run) return;
+		if (this.i >= this.queue.length) {
+			this.state = 'idle';
+			this.on_change('end');
+			return;
+		}
+		const q = this.queue[this.i];
+		const u = new SpeechSynthesisUtterance(q.piece);
+		const v = this.voice();
+		if (v) u.voice = v;
+		u.lang = v ? v.lang : 'en-IN';
+		u.rate = this.rate;
+		u.onend = () => { if (run === this.run) { this.i++; this.next(run); } };
+		u.onerror = (e) => {
+			if (run !== this.run || e.error === 'interrupted' || e.error === 'canceled') return;
+			this.i++;
+			this.next(run);
+		};
+		this.on_change('item', q);
+		speechSynthesis.speak(u);
+	}
+
+	pause() {
+		if (this.state !== 'playing') return;
+		this.run++;
+		speechSynthesis.cancel();
+		this.state = 'paused';
+		this.on_change('paused', this.queue[this.i]);
+	}
+
+	resume() { if (this.state === 'paused') this.go(); }
+
+	stop(silent) {
+		this.run++;
+		if (this.ok) speechSynthesis.cancel();
+		const was = this.state;
+		this.state = 'idle';
+		if (!silent && was !== 'idle') this.on_change('end');
+	}
+}
 
 // ════════════════════════════════════════════════════════════════════════
 // Recruitment Analytics tab (2026-12-03)
@@ -6477,7 +7000,7 @@ class PodInsights {
 		};
 		specs.push(cycle);
 
-		// 5 + 6. source of information and posting location (top values, split by unit)
+		// 7. posting location (top values, split by unit)
 		const ranked = (field, limit) => {
 			const cnt = {};
 			o.forEach(x => { cnt[x[field]] = (cnt[x[field]] || 0) + 1; });
@@ -6490,19 +7013,94 @@ class PodInsights {
 			: units.map(u => ({ key: u.program, label: u.unit, color: this.ucolor(u.program) }));
 		const split = (field, r) => r.cats.map(c => useries.map(s => o.filter(x =>
 			(c.key === '__other' ? r.rest.includes(x[field]) : x[field] === c.key) && (s.key === 'all' || x.program === s.key)).length));
-		const src = ranked('source', 10);
-		const top_src = src.head.find(k => k !== 'Not given');
-		specs.push({
-			id: 'o_source', no: '5', title: __('Source of information'), layout: 'half',
-			sub: __('How offered candidates heard about the opening · bar split by unit'),
-			about: __('How the candidates who were made an offer heard about the opening, split by unit.'),
-			how: __('The "how did you hear about us" answer on the registration form (Opportunity / Source field), for the offers made in the period. The 10 most common are shown; the rest are grouped as Other.'),
-			type: 'hbars', cats: src.cats, series: useries, stacked: true, values: split('source', src), total: tot,
-			legend: useries.length > 1 ? useries : null,
-			point: top_src ? __('{0} brought the most offers: {1} ({2}%).', [top_src, this.n(src.cnt[top_src]), this.pct(src.cnt[top_src], tot)]) : '',
-			empty, click: (k) => list_click(__('Source · {0}', [k === '__other' ? __('Other') : k]),
-				x => k === '__other' ? src.rest.includes(x.source) : x.source === k)
-		});
+		// 5 + 6. every source on the registration forms and every department of the shown units,
+		// even the ones with no offers (lists come from the site's own forms / Recruitment Departments)
+		const shown = (d.units || []).map(u => u.program);
+		const all_rows = (field, lists, regs) => {
+			const by = new Map();
+			const add = (label, prog) => {
+				const lab = String(label || '').trim(), k = lab.toLowerCase();
+				if (!by.has(k)) by.set(k, { key: k, label: lab, units: new Set(), reg: 0, order: by.size });
+				const r = by.get(k);
+				if (prog) r.units.add(prog);
+				return r;
+			};
+			shown.forEach(p => (lists[p] || []).forEach(v => add(v, p)));
+			let none_reg = 0;
+			regs.filter(r => shown.includes(r.program)).forEach(r => {
+				if (r.value) add(r.value, r.program).reg += r.n; else none_reg += r.n;
+			});
+			o.forEach(x => { if (x[field] && x[field] !== 'Not given') add(x[field], x.program); });
+			const off = (k) => o.filter(x => String(x[field] || '').trim().toLowerCase() === k);
+			const rows = [...by.values()].map(r => Object.assign(r, { offers: off(r.key).length }))
+				.sort((a, b) => b.offers - a.offers || b.reg - a.reg || a.order - b.order);
+			const none_off = o.filter(x => !x[field] || x[field] === 'Not given').length;
+			if (none_reg || none_off) rows.push({ key: '__none', label: __('Not given'), units: new Set(), reg: none_reg, offers: none_off, none: true });
+			return rows;
+		};
+		const keep_of = (field, k) => k === '__none'
+			? (x => !x[field] || x[field] === 'Not given')
+			: (x => String(x[field] || '').trim().toLowerCase() === k);
+		const all_list = (rows, field, head) => {
+			const vals = rows.map(r => useries.map(se => o.filter(x => keep_of(field, r.key)(x) && (se.key === 'all' || x.program === se.key)).length));
+			const max = Math.max(1, ...rows.map(r => r.offers));
+			const reg_tot = rows.reduce((a, r) => a + r.reg, 0);
+			const row = (r, i) => {
+				const tip = this.tip(r.label, useries.map((se, j) => [se.color, se.label, this.n(vals[i][j])])
+					.concat([['', __('Applicants'), this.n(r.reg)]]));
+				const units = !one && r.units.size ? [...r.units].map(p => this.ulabel(p)).join(', ') : '';
+				return `<div class="pins-all-r ${r.offers ? '' : 'is-zero'}" ${r.offers ? `data-cat="${this.esc(r.key)}" role="button" tabindex="0"` : ''}
+					data-tip-html="${this.esc(tip)}">
+					<span class="pins-all-n" title="${this.esc(r.label + (units ? ' · ' + units : ''))}">${this.esc(r.label)}${units ? `<small>${this.esc(units)}</small>` : ''}</span>
+					<span class="pins-loc-bar">${useries.map((se, j) => vals[i][j] ? `<i style="width:${(vals[i][j] / max) * 100}%;background:${se.color}"></i>` : '').join('')}</span>
+					<span class="pins-all-a">${this.n(r.reg)}</span>
+					<span class="pins-all-o"><b>${this.n(r.offers)}</b><small>${r.offers ? this.pct(r.offers, tot) + '%' : ''}</small></span></div>`;
+			};
+			const half = Math.ceil(rows.length / 2);
+			const col = (part, off) => `<div class="pins-all-col"><div class="pins-all-h"><span>${this.esc(head)}</span><span>${__('Offers by unit')}</span>
+				<span>${__('Applicants')}</span><span>${__('Offers')}</span></div>${part.map((r, i) => row(r, i + off)).join('')}</div>`;
+			return {
+				vals, reg_tot,
+				screen: () => `<div class="pins-all ${rows.length > 8 ? 'is-two' : ''}">${rows.length > 8
+					? col(rows.slice(0, half), 0) + col(rows.slice(half), half) : col(rows, 0)}</div>
+					<div class="pins-all-f">${this.esc(__('{0} listed · {1} applicants · {2} offers · grey rows = no offers in this period', [this.n(rows.length), this.n(reg_tot), this.n(tot)]))}</div>`
+			};
+		};
+		const all_spec = (id, no, field, rows, head, title, sub, about, how, point) => {
+			const L = all_list(rows, field, head);
+			const hit = rows.map((r, i) => [r, i]).filter(([r]) => r.offers);   // files: chart of the rows with offers
+			return {
+				id, no, title, layout: 'full', sub, about, how, point,
+				type: 'hbars', stacked: true, series: useries, total: tot, legend: useries.length > 1 ? useries : null,
+				cats: hit.map(([r]) => ({ key: r.key, label: r.label })), values: hit.map(([, i]) => L.vals[i]),
+				table: { head: [head].concat(one ? [] : [__('Unit')], [__('Applicants'), __('Offers'), __('Share of offers')]),
+					rows: rows.map(r => [r.label].concat(one ? [] : [[...r.units].map(p => this.ulabel(p)).join(', ') || '—'],
+						[this.n(r.reg), this.n(r.offers), r.offers ? `${this.pct(r.offers, tot)}%` : '—'])) },
+				screen_table: false, screen: L.screen,
+				empty: rows.length ? '' : __('Nothing to show for this period.'),
+				click: (k) => list_click(`${head} · ${k === '__none' ? __('Not given') : (rows.find(r => r.key === k) || {}).label || k}`, keep_of(field, k))
+			};
+		};
+
+		const srows = all_rows('source', d.source_options || {}, d.reg_sources || []);
+		const top_src = srows.find(r => !r.none && r.offers);
+		const src_zero = srows.filter(r => !r.none && !r.offers).length;
+		specs.push(all_spec('o_source', '5', 'source', srows, __('Source'), __('Source of information'),
+			__('Every source on the registration form · applicants and offers · click a source for its offers'),
+			__('Every "how did you hear about us" choice on the registration form of the units shown, with how many applied through it and how many of them were made an offer, split by unit.'),
+			__('All choices of the Opportunity / Source field on each unit\'s registration form are listed, also those nobody picked (0). Applicants = registrations with an application date in the period; Offers = offers made in the period (offer day), by the source on the registration. The same choice on several forms (e.g. LinkedIn) is shown once. "Not given" = left empty.'),
+			(top_src ? __('{0} brought the most offers: {1} ({2}%).', [top_src.label, this.n(top_src.offers), this.pct(top_src.offers, tot)]) + ' ' : '') +
+				(src_zero ? __('{0} sources brought no offer in this period.', [this.n(src_zero)]) : '')));
+
+		const drows = all_rows('dept', d.departments || {}, d.reg_departments || []);
+		const top_dept = drows.find(r => !r.none && r.offers);
+		const dept_zero = drows.filter(r => !r.none && !r.offers).length;
+		specs.push(all_spec('o_dept', '6', 'dept', drows, __('Department'), __('Department'),
+			__('Every department of the units shown · applicants and offers · click a department for its offers'),
+			__('Every Recruitment Department that belongs to the units shown, with how many applied to it and how many were made an offer, split by unit.'),
+			__('All Recruitment Departments whose Unit is one of the units shown are listed, also those with no applicants (0), plus any other department filled in on a registration. Applicants = registrations with an application date in the period; Offers = offers made in the period, by the department on the registration. Philanthropy has no department field, so it counts under its unit\'s only department. "Not given" = left empty.'),
+			(top_dept ? __('{0} has the most offers: {1} ({2}%).', [top_dept.label, this.n(top_dept.offers), this.pct(top_dept.offers, tot)]) + ' ' : '') +
+				(dept_zero ? __('{0} departments have no offer in this period.', [this.n(dept_zero)]) : '')));
 
 		const loc = ranked('location', 15);
 		const from_letter = o.filter(x => x.loc_from === 'letter').length;
@@ -6513,7 +7111,7 @@ class PodInsights {
 			.filter(([k]) => k && k !== 'Not given').map(([state, n]) => ({ state, n }));
 		const lvals = split('location', loc);
 		const location = {
-			id: 'o_location', no: '6', title: __('Posting location'), layout: 'full', size: { W: 1100 },
+			id: 'o_location', no: '7', title: __('Posting location'), layout: 'full', size: { W: 1100 },
 			sub: __('From the offer letters · offers per state, and per location split by unit · click a location for its list'),
 			about: __('Where the candidates who were made an offer will be posted: offers per state on the map, and per location split by unit.'),
 			how: __('The location on the candidate\'s Offer Letter (partner location, job location or work location). When there is no Offer Letter yet, the location on the registration is used (marked R). The state is read from the location text. The 15 most common locations are shown; the rest are grouped as Other.'),
@@ -6806,16 +7404,16 @@ class PodInsights {
 				<span class="pod-muted pins-cnt"></span></div><div class="pins-pop-tbl"></div></div></div>`);
 		const draw = () => {
 			const q = String(d.$body.find('.pins-q').val() || '').toLowerCase();
-			const list = rows.filter(r => !q || `${r.id} ${r.name} ${r.role} ${r.location} ${r.source} ${r.status}`.toLowerCase().includes(q));
+			const list = rows.filter(r => !q || `${r.id} ${r.name} ${r.role} ${r.location} ${r.source} ${r.dept || ''} ${r.status}`.toLowerCase().includes(q));
 			d.$body.find('.pins-cnt').text(__('{0} offers · click an ID for the applicant · * = offer day estimated', [this.n(list.length)]));
 			d.$body.find('.pins-pop-tbl').html(`<div class="pins-tbl-wrap is-tall"><table class="pins-tbl"><thead><tr>
 				${[__('Applicant ID'), __('Name'), __('Unit'), __('Role'), __('Offer status'), __('Status now'), __('Offer day'), __('Gender'),
-					__('Source'), __('Posting location'), __('Days to offer'), __('Offer cycle')].map(h => `<th>${h}</th>`).join('')}</tr></thead>
+					__('Source'), __('Department'), __('Posting location'), __('Days to offer'), __('Offer cycle')].map(h => `<th>${h}</th>`).join('')}</tr></thead>
 				<tbody>${list.map((r, i) => `<tr>
 					<td><a href="#" class="pins-link pins-cand" data-i="${i}">${this.esc(r.id)}</a></td><td>${this.esc(r.name)}</td><td>${this.esc(this.ulabel(r.program))}</td>
 					<td>${this.esc(r.role)}</td><td>${this.esc(lab[r.group] || '')}</td><td>${this.esc(r.status)}</td>
 					<td>${this.esc(this.host.fmt_date(r.offered_on))}${r.est ? ' *' : ''}</td>
-					<td>${this.esc(r.gender === null ? __('Not captured') : r.gender)}</td><td>${this.esc(r.source)}</td><td>${this.esc(r.location)}</td>
+					<td>${this.esc(r.gender === null ? __('Not captured') : r.gender)}</td><td>${this.esc(r.source)}</td><td>${this.esc(r.dept || '')}</td><td>${this.esc(r.location)}</td>
 					<td class="n">${this.esc(this.days(r.to_offer))}</td><td class="n">${this.esc(this.days(r.cycle))}</td></tr>`).join('')}</tbody></table></div>`);
 			d.$body.find('.pins-cand').on('click', (e) => {
 				e.preventDefault();
@@ -7019,7 +7617,7 @@ class PodInsights {
 				doc.text(how.slice(0, 5), M, Math.min(yy + 12, PH - 30 - Math.min(5, how.length) * 10));
 				footer();
 				// long tables (recruiters, jobs) in full on their own pages
-				if (sp.table && sp.table.rows.length > 12 && ['rec', 'o_location'].includes(sp.id)) {
+				if (sp.table && sp.table.rows.length > 12 && ['rec', 'o_location', 'o_source', 'o_dept'].includes(sp.id)) {
 					for (let i = 0; i < sp.table.rows.length; i += 26) {
 						doc.addPage();
 						doc.setFont('helvetica', 'bold').setFontSize(13).setTextColor(...navy).text(t(`${sp.title} – ${__('all rows')}`), M, 40);
@@ -7113,8 +7711,8 @@ class PodInsights {
 					{ text: sp.how, options: { color: MUTED, fontSize: 10 } });
 				s.addText(side, { x: 9.0, y: 1.6, w: 3.95, h: 5.2, valign: 'top', fontFace: FONT, fit: 'shrink' });
 				foot(s);
-				if (sp.table && sp.table.rows.length && ['dist', 'tth', 'regavg', 'most', 'least', 'age', 'rec', 'o_status', 'o_gender', 'o_cycle', 'o_location'].includes(sp.id)) {
-					const per = 14, limit = sp.id === 'rec' ? 42 : 14;
+				if (sp.table && sp.table.rows.length && ['dist', 'tth', 'regavg', 'most', 'least', 'age', 'rec', 'o_status', 'o_gender', 'o_cycle', 'o_location', 'o_source', 'o_dept'].includes(sp.id)) {
+					const per = 14, limit = ['rec', 'o_source', 'o_dept'].includes(sp.id) ? 70 : 14;
 					for (let i = 0; i < Math.min(sp.table.rows.length, limit); i += per) {
 						const ts = pptx.addSlide();
 						ts.addText(`${sp.no}. ${sp.title} – ${__('numbers')}`, { x: 0.4, y: 0.25, w: 12.5, h: 0.6, fontSize: 22, bold: true, color: NAVY, fontFace: FONT });
@@ -7273,6 +7871,22 @@ const POD_INS_CSS = `
 .pins-cyc-axis { display:grid; grid-template-columns:170px minmax(0,1fr) 120px; gap:14px; }
 .pins-cyc-ticks { display:flex; justify-content:space-between; font-size:11px; color:var(--muted); border-top:1px solid var(--border); padding-top:4px; }
 .pins-cyc-ticks i { font-style:normal; }
+.pins-all { display:grid; grid-template-columns:minmax(0,1fr); gap:10px 32px; }
+@container pins (min-width: 900px) { .pins-all.is-two { grid-template-columns:minmax(0,1fr) minmax(0,1fr); } }
+.pins-all-h, .pins-all-r { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) 78px 84px; gap:10px; align-items:center; }
+.pins-all-h { font-size:11px; letter-spacing:.06em; text-transform:uppercase; color:var(--text-2); font-weight:700; padding:0 4px 6px; border-bottom:1px solid var(--border); margin-bottom:2px; }
+.pins-all-h span:nth-child(n+3), .pins-all-a, .pins-all-o { text-align:right; }
+.pins-all-r { padding:5px 4px; border-radius:6px; border-bottom:1px solid var(--bg-soft); }
+.pins-all-r[data-cat] { cursor:pointer; }
+.pins-all-r[data-cat]:hover, .pins-all-r[data-cat]:focus-visible { background:var(--hover); outline:none; }
+.pins-all-n { font-size:13px; line-height:1.3; color:var(--text); overflow-wrap:anywhere; }
+.pins-all-n small { margin-left:6px; font-size:11px; color:var(--muted); white-space:nowrap; }
+.pins-all-a { font-size:13px; color:var(--text-2); font-variant-numeric:tabular-nums; }
+.pins-all-o { font-variant-numeric:tabular-nums; white-space:nowrap; }
+.pins-all-o b { font-size:13px; color:var(--text); }
+.pins-all-o small { display:inline-block; min-width:34px; margin-left:6px; font-size:11px; color:var(--muted); }
+.pins-all-r.is-zero .pins-all-n, .pins-all-r.is-zero .pins-all-o b { color:var(--muted); }
+.pins-all-f { margin-top:10px; font-size:12px; color:var(--muted); }
 .pins-loc { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:28px; align-items:start; }
 .pins-loc-map .pod-india { max-width:560px; margin:0 auto; }
 .pins-loc-h { font-size:12px; letter-spacing:.06em; text-transform:uppercase; color:var(--text-2); font-weight:700; margin-bottom:6px; }

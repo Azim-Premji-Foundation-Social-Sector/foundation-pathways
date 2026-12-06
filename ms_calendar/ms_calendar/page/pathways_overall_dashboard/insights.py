@@ -54,7 +54,7 @@ from ms_calendar.ms_calendar.page.pathways_overall_dashboard.pathways_overall_da
 )
 
 CACHE_SECONDS = 600
-CACHE_KEY = "pathways_overall:insights:v4:"
+CACHE_KEY = "pathways_overall:insights:v5:"
 SYSTEM_USERS = {"Administrator", "Guest"}
 # Offer status as management reads it (Mercy's four categories) ← OFFER_GROUPS keys.
 OFFER_STATUS = [("awaiting", "Offered"), ("accepted", "Accepted"), ("declined", "Declined"), ("joined", "Joined")]
@@ -218,9 +218,9 @@ def _insights(fd, td, unit):
     dated = _progs(_parse_filters(programs=programs, from_date=str(fd), to_date=str(td)))
     # … and the same units with no date limit: offers and status changes are dated on their own.
     undated = {pg.key: pg for pg in _progs(_parse_filters(programs=programs))}
-    units, jobs, ages, trend = [], [], [], {}
+    units, jobs, ages, trend, srcs, depts = [], [], [], {}, [], []
     for pg in dated:
-        units.append(_unit_block(pg, jobs, ages, trend))
+        units.append(_unit_block(pg, jobs, ages, trend, srcs, depts))
     offers, tth = [], []
     for pg in dated:
         if pg.key in undated:
@@ -242,7 +242,58 @@ def _insights(fd, td, unit):
         "offer_status": [{"key": k, "label": lbl} for k, lbl in OFFER_STATUS],
         "recruiters": recruiters,
         "tally_groups": TALLY_KEYS,
+        # Every source / department each unit's registration form offers (read from the
+        # site itself, so the page lists exactly what the live form lists, even with 0).
+        "source_options": {pg.key: _source_options(pg.cfg) for pg in dated},
+        "departments": {pg.key: _departments(pg.cfg) for pg in dated},
+        "reg_sources": srcs,
+        "reg_departments": depts,
     }
+
+
+def _source_options(cfg):
+    """The choices of the form's "how did you hear about us" Select field(s), in form order."""
+    meta, out = frappe.get_meta(cfg["reg"]), []
+    for f in (cfg.get("source"), cfg.get("source_alt")):
+        df = meta.get_field(f) if f else None
+        if df and df.fieldtype == "Select":
+            for o in (df.options or "").split("\n"):
+                o = o.strip()
+                if o and o.lower() not in {x.lower() for x in out}:
+                    out.append(o)
+    return out
+
+
+def _departments(cfg):
+    """Recruitment Departments that belong to this unit (looked up once per request)."""
+    memo = getattr(frappe.local, "_ins_departments", None)
+    if memo is None:
+        memo = frappe.local._ins_departments = {}
+    if cfg["unit_label"] not in memo:
+        memo[cfg["unit_label"]] = frappe.get_all("Recruitment Department", filters={"unit": cfg["unit_label"]},
+                                                 pluck="name", order_by="name asc")
+    return memo[cfg["unit_label"]]
+
+
+def _src_expr(pg):
+    """Source answer on `r` ('' = not given); Enablers' Finance web form fills a second field."""
+    src = _col("r", pg.cfg.get("source"), pg.reg_fields)
+    alt = _col("r", pg.cfg.get("source_alt"), pg.reg_fields)
+    if alt == "NULL":
+        return f"IFNULL(TRIM({src}), '')"
+    return f"IFNULL(COALESCE(NULLIF(TRIM({src}), ''), TRIM({alt})), '')"
+
+
+def _dept_expr(pg):
+    return f"IFNULL(TRIM({_col('r', pg.cfg.get('subunit'), pg.reg_fields)}), '')"
+
+
+def _dept_of(pg, value):
+    """A form without a department field (Philanthropy) counts under its unit's only department."""
+    if value or pg.cfg.get("subunit"):
+        return value or ""
+    only = _departments(pg.cfg)
+    return only[0] if len(only) == 1 else ""
 
 
 def _fy_months(programs, td):
@@ -259,7 +310,7 @@ def _fy_months(programs, td):
     return {"from_date": str(start), "to_date": str(td), "label": f"{start.year}-{str(start.year + 1)[2:]}", "months": months}
 
 
-def _unit_block(pg, jobs, ages, trend):
+def _unit_block(pg, jobs, ages, trend, srcs, depts):
     """Registrations of one unit in the period: total, where they are now, per day, per job and per age group."""
     cfg = pg.cfg
     w, p = pg.where()
@@ -291,6 +342,16 @@ def _unit_block(pg, jobs, ages, trend):
         for b, n in frappe.db.sql(
                 f"SELECT {band} AS agb, COUNT(*) FROM ({pg.reg_sql}) r WHERE {w} GROUP BY agb", p):
             ages.append({"program": pg.key, "band": b or "", "n": cint(n)})
+
+    # registrations per source and per department (the Offer Stage cards list every option)
+    by_src, by_dept = {}, {}
+    for s, dp, n in frappe.db.sql(
+            f"SELECT {_src_expr(pg)}, {_dept_expr(pg)}, COUNT(*) FROM ({pg.reg_sql}) r WHERE {w} GROUP BY 1, 2", p):
+        by_src[s or ""] = by_src.get(s or "", 0) + cint(n)
+        dp = _dept_of(pg, dp)
+        by_dept[dp] = by_dept.get(dp, 0) + cint(n)
+    srcs += [{"program": pg.key, "value": k, "n": n} for k, n in by_src.items()]
+    depts += [{"program": pg.key, "value": k, "n": n} for k, n in by_dept.items()]
     return row
 
 
@@ -318,11 +379,11 @@ def _offer_block(pg, fd, td):
     w, p = pg.where()
     p["_ins_off"] = tuple(offer_all)
     gender = pg.dim_expr("gender") or "NULL"
-    src, loc, title = (_col("r", cfg.get(k), pg.reg_fields) for k in ("source", "location", "title"))
+    loc, title = (_col("r", cfg.get(k), pg.reg_fields) for k in ("location", "title"))
     mod = _col("r", "modified", pg.reg_fields)
     recs = frappe.db.sql(
         f"""SELECT r.name, IFNULL({pg.st}, '') AS st, {pg.adate} AS ad, {gender} AS g,
-                IFNULL(TRIM({src}), '') AS src, IFNULL(TRIM({loc}), '') AS loc,
+                {_src_expr(pg)} AS src, {_dept_expr(pg)} AS dept, IFNULL(TRIM({loc}), '') AS loc,
                 IFNULL(NULLIF(TRIM({title}), ''), r.name) AS nm, IFNULL(TRIM({pg.rl}), '') AS role,
                 DATE({mod if mod != 'NULL' else 'r.creation'}) AS md
             FROM ({pg.reg_sql}) r WHERE {w} AND IFNULL({pg.st}, '') IN %(_ins_off)s""", p, as_dict=True)
@@ -386,6 +447,7 @@ def _offer_block(pg, fd, td):
             "offered_on": str(offered_on), "est": est,
             "gender": (g or "Not given") if g is not None else None,
             "source": r.src or "Not given",
+            "dept": _dept_of(pg, r.dept) or "Not given",
             "location": _place(lt.get("loc") or r.loc) or "Not given",
             "state": _state_of(lt.get("loc") or r.loc) or "Not given",
             "loc_from": "letter" if lt.get("loc") else ("registration" if r.loc else ""),
@@ -578,12 +640,29 @@ def download_insights_xlsx(from_date=None, to_date=None, unit=None, all_time=0):
           [[r["name"], r["user"], ", ".join(r["units"]), r["handled"], r["forward"], r["rejected"], r["hold"],
             r["offers"], r["joined"], r["changes"], r["conversion"], r["forward_rate"], r["median_days"],
             r["avg_days"]] for r in d["recruiters"]])
+    for title, opts, regs, field, what in (
+            ("Sources", d.get("source_options") or {}, d.get("reg_sources") or [], "source",
+             "Every source on each unit's registration form: applicants (application date in the period) and offers made"),
+            ("Departments", d.get("departments") or {}, d.get("reg_departments") or [], "dept",
+             "Every department of each unit: applicants (application date in the period) and offers made")):
+        rows = {}
+        for prog, values in opts.items():
+            for v in values:
+                rows.setdefault((prog, v.lower()), [label.get(prog), v, 0, 0])
+        for r in regs:
+            v = r["value"] or "Not given"
+            rows.setdefault((r["program"], v.lower()), [label.get(r["program"]), v, 0, 0])[2] += r["n"]
+        for o in offers:
+            v = o[field] or "Not given"
+            rows.setdefault((o["program"], v.lower()), [label.get(o["program"]), v, 0, 0])[3] += 1
+        sheet(title, what, ["Unit", title[:-1], "Applicants", "Offers made"],
+              sorted(rows.values(), key=lambda r: (r[0] or "", -r[3], -r[2], r[1])))
     sheet("Offers", "Every offer made in the period (offer day = first change into an offer status)",
           ["Unit", "Applicant ID", "Name", "Role", "Status now", "Offer status", "Offer day", "Offer day estimated",
-           "Gender", "Source", "Posting location", "State", "Location from", "Days application → offer",
+           "Gender", "Source", "Department", "Posting location", "State", "Location from", "Days application → offer",
            "Offer cycle days"],
           [[label.get(o["program"]), o["id"], o["name"], o["role"], o["status"], dict(OFFER_STATUS).get(o["group"]),
-            o["offered_on"], "Yes" if o["est"] else "", o["gender"] or "Not captured", o["source"], o["location"],
+            o["offered_on"], "Yes" if o["est"] else "", o["gender"] or "Not captured", o["source"], o["dept"], o["location"],
             o["state"], o["loc_from"], o["to_offer"], o["cycle"]] for o in offers])
 
     buf = BytesIO()
