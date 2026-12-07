@@ -1142,8 +1142,8 @@ def _field_panel_feedback_block(feedback_url, panel_emails, update_link=False):
             'style="display:inline-block;margin:6px 8px 0 0;padding:8px 18px;background-color:#ffffff;'
             'color:#1d4ed8;text-decoration:none;border:1px solid #1d4ed8;border-radius:4px;font-weight:600;font-size:13px;">'
             "Update your feedback</a></p>"
-            '<p style="font-size:13px;color:#555555;">Your feedback can be submitted only once. To change it later, '
-            "use <b>Update your feedback</b>: your submitted answers are shown read-only and you add your update "
+            '<p style="font-size:13px;color:#555555;">Your feedback can be submitted only once. To update it later '
+            "use <b>Update your feedback</b> option: your submitted answers are shown read-only and you add your update "
             "in one box.</p>"
         )
     return f"<p><b>Feedback Form Link:</b><br>{buttons}</p>{note}{update_html}"
