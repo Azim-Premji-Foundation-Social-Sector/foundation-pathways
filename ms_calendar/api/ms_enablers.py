@@ -13,6 +13,7 @@ Enablers Settings. Interview invites reuse ms_finance's Outlook helpers.
 import frappe
 import requests
 from frappe import _
+from frappe.core.doctype.file.utils import attach_files_to_document
 from frappe.rate_limiter import rate_limit
 from frappe.utils import add_days, cint, formatdate, get_url, get_url_to_form, now_datetime
 from urllib.parse import urlencode
@@ -444,6 +445,12 @@ def assert_can_change_status(old_status, sub_unit):
 
 
 def after_registration_insert(doc, method=None):
+	# Attach the applicant's web-form uploads (resume etc.) first. Frappe
+	# (v15.129+) attaches them in on_update only when the Attach value changed
+	# on this save; the db_set calls below load doc_before_save from the DB,
+	# which already holds the URL, so on_update skipped them and the CV stayed
+	# an unattached Guest file that recruiters got "Forbidden" on.
+	attach_files_to_document(doc, "after_insert")
 	if not doc.get("email_address"):
 		return
 	if is_fellowship(doc):

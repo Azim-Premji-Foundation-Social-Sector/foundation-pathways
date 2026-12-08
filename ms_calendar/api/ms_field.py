@@ -144,6 +144,19 @@ _HEALTH_FEEDBACK_URLS = {
     "leader round-2": "https://careers.frappe.cloud/health-final-round-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
 }
 
+
+def _is_health_flow_department(department):
+    """True for Field departments that run the Resource Person – Health
+    interview flow and its feedback forms (Recruiter → Functional →
+    Leader Round-1 → Leader Round-2, no MeritTrac test): "Health - Field"
+    and, since 2026-12-08, "Grants - Field". Associate Resource Person has
+    its own flow."""
+    dept = str(department or "").strip().lower()
+    if "associate resource person" in dept:
+        return False
+    return "health" in dept or "grants" in dept
+
+
 # Enabler ("Enablers - Field" department): keyed by round_lower
 _ENABLER_FEEDBACK_URLS = {
     "recruiter round": "https://pathways.azimpremjifoundation.org/enablers-recruiter-feeback-form/new?app_id={app_id}&applicant_name={applicant_name}",
@@ -853,7 +866,7 @@ def _resolve_field_feedback_url(
     # longer consulted here (it used to be a fallback, but that misclassified
     # roles whose title happened to contain another bucket's keyword).
     _is_arp = "associate resource person" in _dept_raw
-    _is_health = (not _is_arp) and ("health" in _dept_raw)
+    _is_health = _is_health_flow_department(_dept_raw)
     _is_livelihood = (not _is_arp) and any(
         k in _dept_raw for k in ("livelihood", "livelihoods")
     )
@@ -1142,8 +1155,8 @@ def _field_panel_feedback_block(feedback_url, panel_emails, update_link=False):
             'style="display:inline-block;margin:6px 8px 0 0;padding:8px 18px;background-color:#ffffff;'
             'color:#1d4ed8;text-decoration:none;border:1px solid #1d4ed8;border-radius:4px;font-weight:600;font-size:13px;">'
             "Update your feedback</a></p>"
-            '<p style="font-size:13px;color:#555555;">Your feedback can be submitted only once. To change it later, '
-            "use <b>Update your feedback</b>: your submitted answers are shown read-only and you add your update "
+            '<p style="font-size:13px;color:#555555;">Your feedback can be submitted only once. To update it later '
+            "use <b>Update your feedback</b> option: your submitted answers are shown read-only and you add your update "
             "in one box.</p>"
         )
     return f"<p><b>Feedback Form Link:</b><br>{buttons}</p>{note}{update_html}"
@@ -1262,7 +1275,7 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
         "calibration" in round_raw and "associate resource person" in role_raw
     )
     # Same Health bucket as _resolve_field_feedback_url (ARP excluded).
-    is_health = "health" in dept_raw and "associate resource person" not in dept_raw
+    is_health = _is_health_flow_department(dept_raw)
 
     from ms_calendar.api.self_declaration import is_final_round
 
@@ -6345,10 +6358,6 @@ def send_field_feedback_submitted_email(doc, method=None):
 
 
 def _send_field_feedback_submitted_email(feedback_doc):
-    # 2026-12-03: the user asked to stop this panel email in every unit
-    # (one email to the whole panel each time someone submits feedback).
-    # Pending-feedback reminders still go to those who haven't submitted.
-    return
     from frappe.core.doctype.communication.email import _make as make_communication
     from frappe.utils import format_datetime, formatdate
 

@@ -130,9 +130,10 @@ def _web_form_route(doctype, department):
     def score(route):
         r = route.lower()
         s = 0
-        for word, key in (("health", "health"), ("livelihood", "livelihood"), ("enabler", "enablers")):
+        # "Grants - Field" uses the Health (Resource Person – Health) forms.
+        for words, key in ((("health", "grants"), "health"), (("livelihood",), "livelihood"), (("enabler",), "enablers")):
             if key in r:
-                s += 4 if word in dept else -4
+                s += 4 if any(w in dept for w in words) else -4
         if route in known:
             s += 2
         return s

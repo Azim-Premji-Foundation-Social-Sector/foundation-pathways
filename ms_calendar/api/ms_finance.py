@@ -72,6 +72,9 @@ FELLOWSHIP_STATUSES = [
 	"Offer Released", "Offer Accepted", "Offer Declined",
 ]
 REGRET_STATUSES = ("Recruiter Round Reject", "Functional Round Reject", "Regret - R2")
+# Desk Notification (live) that emails the applicant at "Recruiter Round
+# Select": Application Form + Foundation Self Declaration links.
+APPLICATION_FORM_NOTIFICATION = "Enablers Application Form & Self Declaration"
 
 LANGUAGE_FIELDS = (
 	"lang_english", "lang_bengali", "lang_chhattisgarhi", "lang_gujarati", "lang_hindi",
@@ -302,8 +305,12 @@ def fellowship_on_update(doc):
 		return
 	status = doc.application_status
 	# "Shortlist - R2" sends no documents email from here (removed 2026-11-19).
+	# "Recruiter Round Select" sends no email from here either (2026-12-03):
+	# the Desk Notification APPLICATION_FORM_NOTIFICATION already emails the
+	# applicant (Application Form + Foundation Self Declaration) — sending
+	# here too gave every applicant two emails. Only the date is recorded.
 	if status == "Recruiter Round Select":
-		request_application_form(doc)
+		doc.db_set("application_form_requested_on", now_datetime(), update_modified=False)
 	elif status == "Offer Released":
 		send_offer(doc)
 
@@ -317,7 +324,13 @@ def send_email(doc, template, attachments=None, **extra):
 
 
 def request_application_form(doc, remarks=None):
-	send_email(doc, "application_form_request", upload_link=upload_link(doc, STAGE_APPLICATION_FORM), remarks=remarks)
+	"""Resend the documents email = the same Desk Notification the applicant
+	got at "Recruiter Round Select", so there is only ever one version of it.
+	Falls back to the app template only if that Notification is missing."""
+	if frappe.db.exists("Notification", APPLICATION_FORM_NOTIFICATION):
+		frappe.get_doc("Notification", APPLICATION_FORM_NOTIFICATION).send(doc)
+	else:
+		send_email(doc, "application_form_request", upload_link=upload_link(doc, STAGE_APPLICATION_FORM), remarks=remarks)
 	doc.db_set("application_form_requested_on", now_datetime(), update_modified=False)
 
 
@@ -628,12 +641,15 @@ def schedule_interview(name):
 
 	# 3) Body + panel (this sends the invite).
 	ctx = _invite_context(schedule, registration, settings, teams, documents=[label for label, _url in files])
-	_, panel_body = render_template(settings, "panel_invite", ctx)
+	# Not "_, panel_body": assigning "_" makes it a local name in this whole
+	# function, so the earlier frappe.throw(_("...")) calls crashed with
+	# UnboundLocalError instead of showing their message (found by CI lint F823).
+	panel_subject, panel_body = render_template(settings, "panel_invite", ctx)
 	patch = requests.patch(
 		f"{GRAPH}/users/{organizer}/events/{event_id}",
 		headers=headers,
 		json={
-			"subject": render_template(settings, "panel_invite", ctx)[0],
+			"subject": panel_subject,
 			"attendees": _panel_and_room(schedule),
 			"body": {"contentType": "HTML", "content": panel_body},
 		},
