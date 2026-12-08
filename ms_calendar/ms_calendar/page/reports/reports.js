@@ -1162,10 +1162,12 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 	// value still saved on applications. Columns = the Recruitment
 	// Departments of the Field unit only; applications under any other (or no)
 	// department are left out, so every row adds up to its Total.
+	// Grants (its own unit in Recruitment Department) is counted too — the
+	// recruiters asked for it in every report's Department filter (2026-12-08).
 	var SRC_NONE = 'Not specified';
 	var SRC_PALETTE = ['#DDEBF7', '#FFF2CC', '#FCE4D6', '#E2EFDA', '#EDE7F6', '#E0F2F1', '#FDE9EF', '#F2F2F2'];
 	var _srcOptions = null;   // form options, in form order
-	var _srcDepts = null;     // Field unit departments, A-Z
+	var _srcDepts = null;     // Field unit departments + Grants, A-Z
 
 	function srcEsc(v) { return frappe.utils.escape_html(String(v == null ? '' : v)); }
 
@@ -1176,7 +1178,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			_srcOptions = String((df && df.options) || '').split('\n')
 				.map(function (o) { return o.trim(); }).filter(Boolean);
 			frappe.db.get_list('Recruitment Department', {
-				filters: { unit: 'Field' }, fields: ['name'], order_by: 'name asc', limit: 0
+				filters: { unit: ['in', ['Field', 'Grants']] }, fields: ['name'], order_by: 'name asc', limit: 0
 			}).then(function (rows) {
 				_srcDepts = (rows || []).map(function (r) { return r.name; });
 				cb();
@@ -2770,7 +2772,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'Status dates come from the application\'s status history. State = job opening state.<br>'
 			+ 'Talent Pool: days between the date an application was moved to the Talent Pool and the date it was resumed '
 			+ 'are left out of every gap (the resumed date is the new start), so only active processing time is counted.<br>'
-			+ 'Only applications in the Field departments are counted.'
+			+ 'Only applications in the Field departments (and Grants) are counted.'
 			+ '</div>';
 
 		$('#ct-tbl-wrap').html('<table class="rpt-tbl ct-tbl">' + thead + tbody + '</table>' + note);
@@ -3046,7 +3048,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'CV Shortlisted = CV shortlisted or later · Test Select = passed the written test · '
 			+ 'Functional Round Select = Education Capacity, Subject, Technical or Functional Round selected (Demo round counts as passed) · '
 			+ 'Leader Round 1 / 2 Select = selected in that Leader round. Calibration, Document Collection, Fitment, Offer and later count as every round passed.<br>'
-			+ 'Only applications in the Field departments are counted. '
+			+ 'Only applications in the Field departments (and Grants) are counted. '
 			+ 'State columns are added automatically for every state found in the data (most applications first). '
 			+ CV_OTHER + ' = state blank or not recognisable. All State = sum of all columns.'
 			+ '</div>';
@@ -3306,7 +3308,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'CV Shortlisted = CV shortlisted or later · Test Select = passed the written test · '
 			+ 'Functional Round Select = Education Capacity, Subject, Technical or Functional Round selected (Demo round counts as passed) · '
 			+ 'Leader Round 1 / 2 Select = selected in that Leader round. Calibration, Document Collection, Fitment, Offer and later count as every round passed. '
-			+ 'Offers = status Offer and later. Only applications in the Field departments are counted. '
+			+ 'Offers = status Offer and later. Only applications in the Field departments (and Grants) are counted. '
 			+ 'Current year quarters that haven\'t finished yet will be low.'
 			+ '</div>';
 
@@ -3387,6 +3389,10 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				<span class="rpt-view-title">Interviewers Data</span>
 				<span class="rpt-toolbar-label">Year:</span>
 				<select class="rpt-toolbar-date" id="iv-fy">${fyOpts}</select>
+				<span class="rpt-toolbar-label">Interview date from:</span>
+				<input type="date" class="rpt-toolbar-date" id="iv-from" />
+				<span class="rpt-toolbar-label">To:</span>
+				<input type="date" class="rpt-toolbar-date" id="iv-to" />
 				<div class="rpt-ms" id="iv-round" data-placeholder="All Rounds"></div>
 				<div class="rpt-ms" id="iv-state" data-placeholder="All States"></div>
 				<div class="rpt-ms" id="iv-dept" data-placeholder="All Departments"></div>
@@ -3403,16 +3409,33 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		});
 		$('#rpt-back').on('click', showHub);
 		$('#iv-refresh').on('click', fetchInterviewerData);
-		$('#iv-fy').on('change', fetchInterviewerData);
+		// Year is a shortcut: it fills From/To with that financial year.
+		// From/To can then be narrowed to any interview date range.
+		var setIvFy = function () {
+			var fy = ctFyBounds(parseInt($('#iv-fy').val(), 10));
+			$('#iv-from').val(fy.from);
+			$('#iv-to').val(fy.to);
+		};
+		setIvFy();
+		$('#iv-fy').on('change', function () { setIvFy(); fetchInterviewerData(); });
+		$('#iv-from, #iv-to').on('change', fetchInterviewerData);
 		loadSrcMasters(fetchInterviewerData);
 	}
 
 	function fetchInterviewerData() {
+		var from = $('#iv-from').val(), to = $('#iv-to').val();
+		if (!from || !to) {
+			$('#iv-wrap').html('<div class="rpt-loading">Pick both interview dates (From and To).</div>');
+			return;
+		}
+		if (from > to) {
+			$('#iv-wrap').html('<div class="rpt-loading">"From" date is after the "To" date.</div>');
+			return;
+		}
 		$('#iv-wrap').html('<div class="rpt-loading is-busy">Loading…</div>');
-		var fy = ctFyBounds(parseInt($('#iv-fy').val(), 10));
 		frappe.call({
 			method: 'ms_calendar.api.reports.get_interviewer_data',
-			args: { from_date: fy.from, to_date: fy.to },
+			args: { from_date: from, to_date: to },
 			callback: function (r) {
 				var msg = (r && r.message) || {};
 				_ivRounds = msg.rounds || _meta.rounds;
@@ -3471,7 +3494,11 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 	function renderInterviewersBody() {
 		var fyStart = parseInt($('#iv-fy').val(), 10);
-		var yearLbl = 'Year ' + cmpFyLabel(fyStart);
+		var fyB = ctFyBounds(fyStart);
+		var ivFrom = $('#iv-from').val(), ivTo = $('#iv-to').val();
+		// Whole FY picked → "Year 2026-27"; a narrower range → its dates.
+		var yearLbl = (ivFrom === fyB.from && ivTo === fyB.to) ? 'Year ' + cmpFyLabel(fyStart)
+			: frappe.datetime.str_to_user(ivFrom) + ' to ' + frappe.datetime.str_to_user(ivTo);
 		var roundSel = _ivMs.round.val();
 		var roundLbl = !roundSel.length ? 'All Rounds' : (roundSel.length === 1 ? roundSel[0] : roundSel.length + ' Rounds');
 		var typeLbl = 'All Departments';
@@ -3598,7 +3625,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'A slot = one scheduled interview; Averages = interviews per panel member in that period '
 			+ '(an interview with 2 panel members counts once in slots and once for each member). '
 			+ '"Not assigned" = interviews with no panel member saved on the schedule — not included in Averages. '
-			+ 'State = state of the job opening applied for. Only candidates in the Field departments are counted. Click a number to see the list.'
+			+ 'State = state of the job opening applied for. Only candidates in the Field departments (and Grants) are counted. Click a number to see the list.'
 			+ '</div>';
 
 		if (!_ivViewRows.length) {
