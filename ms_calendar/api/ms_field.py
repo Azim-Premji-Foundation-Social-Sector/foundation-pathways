@@ -144,6 +144,19 @@ _HEALTH_FEEDBACK_URLS = {
     "leader round-2": "https://careers.frappe.cloud/health-final-round-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
 }
 
+
+def _is_health_flow_department(department):
+    """True for Field departments that run the Resource Person – Health
+    interview flow and its feedback forms (Recruiter → Functional →
+    Leader Round-1 → Leader Round-2, no MeritTrac test): "Health - Field"
+    and, since 2026-12-08, "Grants - Field". Associate Resource Person has
+    its own flow."""
+    dept = str(department or "").strip().lower()
+    if "associate resource person" in dept:
+        return False
+    return "health" in dept or "grants" in dept
+
+
 # Enabler ("Enablers - Field" department): keyed by round_lower
 _ENABLER_FEEDBACK_URLS = {
     "recruiter round": "https://pathways.azimpremjifoundation.org/enablers-recruiter-feeback-form/new?app_id={app_id}&applicant_name={applicant_name}",
@@ -853,7 +866,7 @@ def _resolve_field_feedback_url(
     # longer consulted here (it used to be a fallback, but that misclassified
     # roles whose title happened to contain another bucket's keyword).
     _is_arp = "associate resource person" in _dept_raw
-    _is_health = (not _is_arp) and ("health" in _dept_raw)
+    _is_health = _is_health_flow_department(_dept_raw)
     _is_livelihood = (not _is_arp) and any(
         k in _dept_raw for k in ("livelihood", "livelihoods")
     )
@@ -1262,7 +1275,7 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
         "calibration" in round_raw and "associate resource person" in role_raw
     )
     # Same Health bucket as _resolve_field_feedback_url (ARP excluded).
-    is_health = "health" in dept_raw and "associate resource person" not in dept_raw
+    is_health = _is_health_flow_department(dept_raw)
 
     from ms_calendar.api.self_declaration import is_final_round
 
