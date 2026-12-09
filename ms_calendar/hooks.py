@@ -632,6 +632,33 @@ doc_events = {
     # Azim Premji University JDs are Job Openings with unit "Azim Premji
     # University": rounds preview + Open/Closed from the JD approval status.
     "Job Opening": {"validate": "ms_calendar.api.ms_university.validate_job_opening"},
+    # University DocTypes are custom DocTypes (editable on the site), so their
+    # document logic lives in ms_calendar.api.ms_university_events.
+    "University Application": {
+        "before_insert": "ms_calendar.api.ms_university_events.application_before_insert",
+        "validate": "ms_calendar.api.ms_university_events.application_validate",
+        "after_insert": "ms_calendar.api.ms_university.on_application_insert",
+    },
+    "University Interview Schedule": {
+        "validate": "ms_calendar.api.ms_university_events.schedule_validate",
+        "after_insert": "ms_calendar.api.ms_university_events.schedule_after_insert",
+    },
+    "University Feedback": {
+        "validate": "ms_calendar.api.ms_university_events.feedback_validate",
+        "after_insert": "ms_calendar.api.ms_university_events.feedback_after_insert",
+    },
+    "University Information Summary": {
+        "validate": "ms_calendar.api.ms_university_events.information_summary_validate",
+        "after_insert": "ms_calendar.api.ms_university_events.information_summary_after_insert",
+    },
+    "University Document Collection": {
+        "validate": "ms_calendar.api.ms_university_events.document_collection_validate",
+        "after_insert": "ms_calendar.api.ms_university_events.document_collection_after_insert",
+    },
+    "University Fitment": {
+        "before_insert": "ms_calendar.api.ms_university_events.fitment_before_insert",
+        "validate": "ms_calendar.api.ms_university_events.fitment_validate",
+    },
 }
 
 # University Recruiters (without System Manager) see only University JDs.
@@ -727,9 +754,8 @@ app_include_css = ["/assets/ms_calendar/css/desktop_background.css?v=2"]
 # instead synced into a "Client Script" record on every migrate — see
 # ms_calendar.api.sync_client_scripts. The .js files themselves still live
 # under public/js/ as the source of truth; only the *loading mechanism*
-# differs from a normal (non-custom) doctype like "Job Opening" below.
+# differs from a normal (non-custom) doctype like "Interview Schedule" below.
 doctype_js = {
-    "Job Opening": "public/js/job_opening.js",
     # Scholarship "Interview Schedule" is a normal DocType here (its own
     # interview_schedule.js loads by itself) but a Custom DocType on live,
     # where this file is the Client Script "Interview Schedule Theme".
@@ -774,7 +800,7 @@ app_include_js = [
     "/assets/ms_calendar/js/activity_exact_time.js?v=2",
     # Workspace pages: full width, sidebar hidden until "Show sidebar" / ☰.
     # Manual "?v=" cache-buster: bump it when the file changes.
-    "/assets/ms_calendar/js/workspace_layout.js?v=3",
+    "/assets/ms_calendar/js/workspace_layout.js?v=4",
     # Talent Pool: Move / Resume buttons on the 5 unit registration forms and
     # in their list Actions menu. Manual "?v=" cache-buster: bump on change.
     "/assets/ms_calendar/js/talent_pool.js?v=2",
@@ -861,12 +887,7 @@ after_migrate = [
     # "Self Declaration Attach" field on the Phil / Health / Scholarship
     # registration forms (+ same label on Field's / Enablers') — idempotent.
     "ms_calendar.api.self_declaration.ensure_self_declaration_fields",
-    # "University Recruiter" AI agent (Frappe v16 Flow) shown only to that role.
-    "ms_calendar.api.university_agent.after_sync",
 ]
-
-# AI agents for the desk Flow panel (Frappe v16; v15 ignores this hook).
-flow_agents = ["ms_calendar.api.university_agent.get_agents"]
 
 # before_install = "ms_calendar.install.before_install"
 # after_install = "ms_calendar.install.after_install"
