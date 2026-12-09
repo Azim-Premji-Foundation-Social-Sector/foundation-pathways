@@ -1,7 +1,7 @@
 [project]
 name = "ms_calendar"
 authors = [
-    { name = "Augustin Moses", email = "tech4socialsector@azimpremjifoundation.org"}
+    { name = "Mahaveer Ram", email = "tech4socialsector@azimpremjifoundation.org"}
 ]
 description = "A custom calendar app for managing events and schedules."
 requires-python = ">=3.10"

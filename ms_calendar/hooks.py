@@ -1,6 +1,6 @@
 # app_name = "ms_calendar"
-# app_title = "Ms Calendar"
-# app_publisher = "Augustin Moses"
+# app_title = "Foundation Pathways"
+# app_publisher = "Mahaveer Ram"
 # app_description = "A custom calendar app for managing events and schedules."
 # app_email = "tech4socialsector@azimpremjifoundation.org"
 # app_license = "mit"
@@ -409,7 +409,7 @@
 
 app_name = "ms_calendar"
 app_title = "Foundation Pathways"
-app_publisher = "Augustin Moses"
+app_publisher = "Mahaveer Ram"
 app_description = "A custom calendar app for managing events and schedules."
 app_email = "tech4socialsector@azimpremjifoundation.org"
 app_license = "mit"
