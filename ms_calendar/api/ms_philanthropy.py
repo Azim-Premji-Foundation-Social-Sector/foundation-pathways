@@ -2299,6 +2299,10 @@ def send_candidate_interview_reminders():
     same-day-ahead window (0 < time to interview <= 24h) rather than trying
     to hit "exactly 24 hours before".
     """
+    from ms_calendar.api.feedback_reminders import reminders_blocked
+
+    if reminders_blocked():
+        return
     now = frappe.utils.now_datetime()
 
     schedules = frappe.get_all(
