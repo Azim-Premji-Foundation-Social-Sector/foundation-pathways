@@ -89,7 +89,7 @@ def get_schedule_free_slots(interviewer_emails, interview_date):
     except requests.exceptions.RequestException as e:
         frappe.throw(f"Graph API error: {resp.status_code} - {resp.text}")
 
-import frappe, requests, uuid
+import uuid  # frappe + requests are already imported at the top
 
 @frappe.whitelist()
 def create_calendar_event(event_title, start_datetime, end_datetime, interviewer_email, interviewee_email):
@@ -1853,100 +1853,6 @@ def _send_scholarship_feedback_submitted_email(feedback_doc):
         add_signature=False,
         in_reply_to=root,
     )
-
-
-def send_scholarship_interview_first_feedback_reminder():
-    """Runs every 5 minutes (hooks.py cron): the first reminder, 5 minutes
-    after the interview ends."""
-    _scholarship_feedback_reminders(first=True)
-
-
-def send_scholarship_interview_feedback_reminders():
-    """Runs daily (hooks.py): one reminder a day for interviews that ended
-    1-7 days ago and still have no feedback."""
-    _scholarship_feedback_reminders(first=False)
-
-
-def _scholarship_feedback_reminders(first):
-    from ms_calendar.api.ms_field import (
-        FEEDBACK_REMINDER_SUBJECT,
-        _feedback_reminder_sent_since,
-        _outgoing_sender,
-        _send_panel_feedback_reminders,
-    )
-
-    now = frappe.utils.now_datetime()
-    today = now.date()
-    oldest = frappe.utils.add_days(today, -1 if first else -8)
-    schedules = frappe.get_all(
-        "Interview Schedule",
-        filters={
-            "is_cancelled": 0,
-            "event_id": ["is", "set"],
-            "interview_date": ["between", [oldest, today]],
-        },
-        fields=[
-            "name",
-            "application_id",
-            "applicants_name",
-            "role",
-            "interview_round",
-            "organizer_email",
-            "interview_date",
-            "end_time",
-        ],
-    )
-
-    for s in schedules:
-        feedback_doctype = _scholarship_feedback_doctype(s.interview_round)
-        if not (feedback_doctype and s.application_id and s.interview_date and s.end_time):
-            continue
-        try:
-            end_dt = get_datetime(f"{s.interview_date} {s.end_time}")
-        except Exception:
-            continue
-        elapsed = now - end_dt
-        if first:
-            # Older than a day: the daily job covers it.
-            if elapsed < timedelta(minutes=5) or elapsed > timedelta(days=1):
-                continue
-            if _feedback_reminder_sent_since("Interview Schedule", s.name, end_dt):
-                continue
-        elif elapsed < timedelta(days=1) or elapsed > timedelta(days=7):
-            continue
-
-        if frappe.db.exists(
-            feedback_doctype,
-            {"applicant_id": s.application_id, "creation": [">=", s.interview_date]},
-        ):
-            continue
-
-        panel = _interview_schedule_panel_emails(frappe.get_doc("Interview Schedule", s.name))
-        feedback_url = _scholarship_feedback_url(s.interview_round, s.application_id, s.applicants_name)
-        if not (panel and feedback_url):
-            continue
-
-        body = f"""
-        <p>Dear all,</p>
-        <p>This is a reminder that the interview with <b>{s.applicants_name}</b>
-        for the role of <b>{s.role or ''}</b> ({s.interview_round}) has concluded,
-        and your feedback is still pending.</p>
-        <p><strong>Feedback form:</strong>
-        <a href="{feedback_url}" target="_blank">Click here</a></p>
-        <p>You can click <b>Save</b> on the form to keep a draft and finish it
-        later; your feedback is recorded only when you click <b>Submit</b>.</p>
-        <p>Regards,<br>People Function<br>Azim Premji Foundation</p>
-        """
-        _send_panel_feedback_reminders(
-            "Interview Schedule",
-            s.name,
-            panel,
-            f"{FEEDBACK_REMINDER_SUBJECT} – {s.applicants_name}",
-            body,
-            feedback_url,
-            sender=_outgoing_sender(s.organizer_email),
-        )
-        frappe.db.commit()
 
 
 @frappe.whitelist()

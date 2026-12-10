@@ -419,6 +419,12 @@ app_license = "mit"
 
 
 doc_events = {
+    # Any interview feedback form (all units): delete that applicant's
+    # "feedback pending" reminders still in the mail queue for people who
+    # are no longer pending. Returns at once for every other DocType.
+    "*": {
+        "after_insert": "ms_calendar.api.feedback_reminders.on_feedback_insert",
+    },
     "Field Offline Result": {"after_insert": "ms_calendar.events.after_insert"},
     # FIX: "Field Registration Form" used to appear as TWO separate keys in
     # this dict (once here, once further down next to the "Field
@@ -924,23 +930,16 @@ scheduler_events = {
 		"ms_calendar.api.ms_enablers.send_due_regret_emails",
 	],
 	"daily": [
-		"ms_calendar.api.ms_philanthropy.send_interviewer_feedback_reminders",
 		"ms_calendar.api.ms_philanthropy.send_candidate_interview_reminders",
-		"ms_calendar.api.ms_field.send_field_interview_feedback_reminders",
-		"ms_calendar.api.ms_health.send_interviewer_feedback_reminders",
-		"ms_calendar.api.msgraph.send_scholarship_interview_feedback_reminders",
-		# Enablers + Finance Fellowship panel: daily for interviews that ended
-		# 1-7 days ago, to each member still pending.
-		"ms_calendar.api.enablers_panel.send_daily_feedback_reminders",
 	],
 	"cron": {
+		# "Feedback pending" reminders, every unit: 24 h and 48 h to the panel
+		# members still pending, then 72 h to the recruiter only; sent only
+		# 8:30 am - 6 pm, never on UAT (api/feedback_reminders.py).
+		"*/10 * * * *": [
+			"ms_calendar.api.feedback_reminders.send_feedback_reminders",
+		],
 		"*/5 * * * *": [
-			"ms_calendar.api.ms_field.send_field_interview_first_feedback_reminder",
-			# Philanthropy's first "feedback pending" reminder, 24 hours
-			# after the interview ends - checked every 5 minutes so it goes
-			# out close to the 24-hour mark. The daily
-			# send_interviewer_feedback_reminders takes over from day 2.
-			"ms_calendar.api.ms_philanthropy.send_interviewer_first_feedback_reminder",
 			# Moved off "daily" — that only checked once around midnight, so
 			# whether a candidate got a real day's notice or just a few
 			# hours depended entirely on what time their interview happened
@@ -954,11 +953,6 @@ scheduler_events = {
 			# the start, learning from the fix above — no reason to repeat
 			# the once-daily mistake here.
 			"ms_calendar.api.ms_health.send_candidate_interview_reminders",
-			# First "feedback pending" reminder 5 minutes after the interview
-			# ends — same as Field's; the daily jobs take over from day 1.
-			"ms_calendar.api.ms_health.send_interviewer_first_feedback_reminder",
-			"ms_calendar.api.msgraph.send_scholarship_interview_first_feedback_reminder",
-			"ms_calendar.api.enablers_panel.send_first_feedback_reminders",
 		],
 		# No scheduled MeritTrac results pull on purpose. The every-minute
 		# pull_pending_merittrac_results job got the APF account blocked by
