@@ -21,48 +21,55 @@ from ms_calendar.api.ms_enablers import (
 
 
 class EnablersFeedbackForm(Document):
-	def validate(self):
-		if self.interview_schedule:
-			self.check_schedule()
-		elif frappe.session.user == "Guest":
-			frappe.throw(
-				_("Please open the feedback form from the link in your interview invite."), frappe.PermissionError
-			)
-		# One email (Individual) or the whole panel's (Consolidated): each on
-		# the panel for a Guest, and nobody submits twice for this interview.
-		enablers_panel.validate_feedback_emails(self, "interviewer_email", "interview")
+	# Live has this DocType as custom (editable on the site), and a custom
+	# DocType never loads this class. The document logic is therefore in the
+	# module functions below, run from hooks.py doc_events.
+	pass
 
-	def check_schedule(self):
-		schedule = frappe.get_doc(SCHEDULE_DOCTYPE, self.interview_schedule)
-		if schedule.application_id != self.application_id:
-			frappe.throw(_("This feedback link does not match the applicant."))
-		self.interview_round = schedule.interview_round
-		self.interview_date = self.interview_date or schedule.interview_date
 
-	def after_insert(self):
-		if self.interview_schedule:
-			frappe.db.set_value(SCHEDULE_DOCTYPE, self.interview_schedule, "status", "Completed")
-		if self.interview_schedule:
-			# Round PDF + "feedback submitted" email to the panel, in the background.
-			enablers_panel.enqueue_feedback_submitted(self)
-		else:
-			frappe.enqueue(
-				build_round_feedback_pdf,
-				queue="short",
-				enqueue_after_commit=True,
-				application_id=self.application_id,
-				interview_round=self.interview_round,
-			)
-		notify_recruiters(
-			self.application_id,
-			_("Feedback submitted – {0} – {1}").format(self.applicant_name, round_name(self.interview_round)),
-			_("<p>{0} submitted {1} feedback for {2} ({3}, {4}): <b>{5}</b>.</p><p><a href=\"{6}\">Open the feedback</a></p>").format(
-				escape_html(self.interviewer_name), round_name(self.interview_round), self.applicant_name, self.application_id,
-				self.role or "", self.recommendation, form_link(self.doctype, self.name),
-			),
-			self.doctype,
-			self.name,
+def validate(doc, method=None):
+	if doc.interview_schedule:
+		check_schedule(doc)
+	elif frappe.session.user == "Guest":
+		frappe.throw(
+			_("Please open the feedback form from the link in your interview invite."), frappe.PermissionError
 		)
+	# One email (Individual) or the whole panel's (Consolidated): each on
+	# the panel for a Guest, and nobody submits twice for this interview.
+	enablers_panel.validate_feedback_emails(doc, "interviewer_email", "interview")
+
+
+def check_schedule(doc):
+	schedule = frappe.get_doc(SCHEDULE_DOCTYPE, doc.interview_schedule)
+	if schedule.application_id != doc.application_id:
+		frappe.throw(_("This feedback link does not match the applicant."))
+	doc.interview_round = schedule.interview_round
+	doc.interview_date = doc.interview_date or schedule.interview_date
+
+
+def after_insert(doc, method=None):
+	if doc.interview_schedule:
+		frappe.db.set_value(SCHEDULE_DOCTYPE, doc.interview_schedule, "status", "Completed")
+		# Round PDF + "feedback submitted" email to the panel, in the background.
+		enablers_panel.enqueue_feedback_submitted(doc)
+	else:
+		frappe.enqueue(
+			build_round_feedback_pdf,
+			queue="short",
+			enqueue_after_commit=True,
+			application_id=doc.application_id,
+			interview_round=doc.interview_round,
+		)
+	notify_recruiters(
+		doc.application_id,
+		_("Feedback submitted – {0} – {1}").format(doc.applicant_name, round_name(doc.interview_round)),
+		_("<p>{0} submitted {1} feedback for {2} ({3}, {4}): <b>{5}</b>.</p><p><a href=\"{6}\">Open the feedback</a></p>").format(
+			escape_html(doc.interviewer_name), round_name(doc.interview_round), doc.applicant_name, doc.application_id,
+			doc.role or "", doc.recommendation, form_link(doc.doctype, doc.name),
+		),
+		doc.doctype,
+		doc.name,
+	)
 
 
 def feedback_html(application_id, interview_round):
