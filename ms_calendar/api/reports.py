@@ -415,7 +415,7 @@ STATE_ALIASES = {
 	"Chhattisgarh": ["chattisgarh", "chhatisgarh", "dhamtari", "raigarh", "raipur", "bilaspur", "ambikapur"],
 	"Karnataka": ["bengaluru", "bangalore", "kalaburagi", "yadgir", "jevargi"],
 	"Madhya Pradesh": ["khargone", "bhopal", "damoh", "sagar"],
-	"Rajasthan": ["tonk", "sirohi", "barmer", "udaipur", "banswara", "chittorgarh"],
+	"Rajasthan": ["jaipur", "tonk", "sirohi", "barmer", "udaipur", "banswara", "chittorgarh"],
 	"Uttarakhand": ["uttaranchal", "udham singh", "uttarkashi", "dehradun"],
 	"Jharkhand": ["ranchi", "dhanbad", "jamshedpur", "deoghar", "pakur", "sahibganj", "gumla", "simdega", "godda"],
 	"Uttar Pradesh": ["lucknow", "varanasi", "ayodhya"],
@@ -740,6 +740,17 @@ def get_report_meta(with_pipeline=0):
 
 
 # ── Interviewers Data ─────────────────────────────────────────────────────
+# Panel members who interview for every state. The report shows them under
+# their job's state as usual and also in an extra "All State" group/column
+# (requested on ticket 0460).
+ALL_STATE_INTERVIEWERS = {
+	"anand@azimpremjifoundation.org",  # Anand Swaminathan
+	"anish.madhavan@azimpremjifoundation.org",  # Anish Madhavan
+	"indu@azimpremjifoundation.org",  # Indu Prasad
+	"prajna@azimpremjifoundation.org",  # Prajna Prahlad
+}
+
+
 @frappe.whitelist()
 def get_interviewer_data(from_date, to_date):
 	"""Rows for the "Interviewers Data" report in reports.js — one row per
@@ -762,7 +773,9 @@ def get_interviewer_data(from_date, to_date):
 	             panelist no longer shows Functional-round selections).
 	             "Got past" = Select status for the round, a status from a
 	             later round / offer stage, or an interview in a later round.
-	  _state   — state of the job applied for (job_state)
+	  _state   — state of the job applied for (job_state); if none, the
+	             state named in the role, then the interview venue
+	  _all_state — 1 if the interviewer is in ALL_STATE_INTERVIEWERS
 	"""
 	frappe.has_permission("Field Interview Schedule", "read", throw=True)
 	rows = frappe.db.sql(
@@ -811,6 +824,12 @@ def get_interviewer_data(from_date, to_date):
 		r["selected"] = 1 if rank and passed[r.application_id or r.name] >= rank else 0
 		r["_state"] = (job_state(r.location, jo.get(r.job_title)) if r.frf
 			else job_state(r.fis_location))
+		# Imported forms (Jul-Oct 2026) have no job title or location, but
+		# the role usually names the state ("Resource Person - Rajasthan")
+		# and the schedule may hold the venue address. Ticket 0460.
+		if r["_state"] == STATE_NONE:
+			r["_state"] = job_state(r.role or r.fis_role, r.fis_location)
+		r["_all_state"] = 1 if (r.interviewer or "").lower() in ALL_STATE_INTERVIEWERS else 0
 	# Every interviewer on the master list, so the report's Interviewers
 	# filter offers them all, not only those with interviews this year.
 	interviewers = sorted({
