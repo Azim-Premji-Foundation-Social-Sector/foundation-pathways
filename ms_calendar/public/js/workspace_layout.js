@@ -7,7 +7,8 @@
 // their own sidebars. Below 992px Frappe already uses an overlay sidebar, so
 // nothing changes there.
 // On v16 the workspace sidebar is the app-wide one (no .layout-side-section
-// on the page), so only the full width applies.
+// on the page), so only the full width applies. From v16.65 the cap is on
+// .layout-main (900px unless the user turned on full width), so that is lifted too.
 // ---------------------------------------------------------------------------
 (function () {
 	if (window.pw_workspace_layout) return;
@@ -25,6 +26,7 @@
 		if (document.getElementById('pw-ws-layout-css')) return;
 		$('head').append(`<style id="pw-ws-layout-css">
 #page-Workspaces.pw-ws-wide .container { max-width:none !important; width:100% !important; padding-left:24px; padding-right:24px; }
+#page-Workspaces.pw-ws-wide .layout-main { max-width:none !important; }
 .pw-ws-side-btn { margin-right:8px; }
 </style>`);
 	};

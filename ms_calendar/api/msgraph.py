@@ -89,7 +89,7 @@ def get_schedule_free_slots(interviewer_emails, interview_date):
     except requests.exceptions.RequestException as e:
         frappe.throw(f"Graph API error: {resp.status_code} - {resp.text}")
 
-import frappe, requests, uuid
+import uuid  # frappe + requests are already imported at the top
 
 @frappe.whitelist()
 def create_calendar_event(event_title, start_datetime, end_datetime, interviewer_email, interviewee_email):
@@ -1855,100 +1855,6 @@ def _send_scholarship_feedback_submitted_email(feedback_doc):
     )
 
 
-def send_scholarship_interview_first_feedback_reminder():
-    """Runs every 5 minutes (hooks.py cron): the first reminder, 5 minutes
-    after the interview ends."""
-    _scholarship_feedback_reminders(first=True)
-
-
-def send_scholarship_interview_feedback_reminders():
-    """Runs daily (hooks.py): one reminder a day for interviews that ended
-    1-7 days ago and still have no feedback."""
-    _scholarship_feedback_reminders(first=False)
-
-
-def _scholarship_feedback_reminders(first):
-    from ms_calendar.api.ms_field import (
-        FEEDBACK_REMINDER_SUBJECT,
-        _feedback_reminder_sent_since,
-        _outgoing_sender,
-        _send_panel_feedback_reminders,
-    )
-
-    now = frappe.utils.now_datetime()
-    today = now.date()
-    oldest = frappe.utils.add_days(today, -1 if first else -8)
-    schedules = frappe.get_all(
-        "Interview Schedule",
-        filters={
-            "is_cancelled": 0,
-            "event_id": ["is", "set"],
-            "interview_date": ["between", [oldest, today]],
-        },
-        fields=[
-            "name",
-            "application_id",
-            "applicants_name",
-            "role",
-            "interview_round",
-            "organizer_email",
-            "interview_date",
-            "end_time",
-        ],
-    )
-
-    for s in schedules:
-        feedback_doctype = _scholarship_feedback_doctype(s.interview_round)
-        if not (feedback_doctype and s.application_id and s.interview_date and s.end_time):
-            continue
-        try:
-            end_dt = get_datetime(f"{s.interview_date} {s.end_time}")
-        except Exception:
-            continue
-        elapsed = now - end_dt
-        if first:
-            # Older than a day: the daily job covers it.
-            if elapsed < timedelta(minutes=5) or elapsed > timedelta(days=1):
-                continue
-            if _feedback_reminder_sent_since("Interview Schedule", s.name, end_dt):
-                continue
-        elif elapsed < timedelta(days=1) or elapsed > timedelta(days=7):
-            continue
-
-        if frappe.db.exists(
-            feedback_doctype,
-            {"applicant_id": s.application_id, "creation": [">=", s.interview_date]},
-        ):
-            continue
-
-        panel = _interview_schedule_panel_emails(frappe.get_doc("Interview Schedule", s.name))
-        feedback_url = _scholarship_feedback_url(s.interview_round, s.application_id, s.applicants_name)
-        if not (panel and feedback_url):
-            continue
-
-        body = f"""
-        <p>Dear all,</p>
-        <p>This is a reminder that the interview with <b>{s.applicants_name}</b>
-        for the role of <b>{s.role or ''}</b> ({s.interview_round}) has concluded,
-        and your feedback is still pending.</p>
-        <p><strong>Feedback form:</strong>
-        <a href="{feedback_url}" target="_blank">Click here</a></p>
-        <p>You can click <b>Save</b> on the form to keep a draft and finish it
-        later; your feedback is recorded only when you click <b>Submit</b>.</p>
-        <p>Regards,<br>People Function<br>Azim Premji Foundation</p>
-        """
-        _send_panel_feedback_reminders(
-            "Interview Schedule",
-            s.name,
-            panel,
-            f"{FEEDBACK_REMINDER_SUBJECT} – {s.applicants_name}",
-            body,
-            feedback_url,
-            sender=_outgoing_sender(s.organizer_email),
-        )
-        frappe.db.commit()
-
-
 @frappe.whitelist()
 def create_interview_schedule(
     name,
@@ -2089,14 +1995,19 @@ def create_interview_schedule(
 <p>Regards,<br>People Function<br>Azim Premji Foundation</p>
 """
 
-    requests.patch(
+    # This PATCH is what invites the panel. Its result used to be ignored, so
+    # when Graph refused it the event stayed with no attendees, the panel got
+    # nothing and the recruiter still saw "Outlook invite sent"
+    # (APSRF-5405 / APSRF-5413, 2026-12-10).
+    panel_invite_sent = _patch_scholarship_panel_onto_event(
         event_url,
-        headers=headers,
-        json={
+        headers,
+        {
             "attendees": attendees,
             "body": {"contentType": "HTML", "content": interviewer_body},
             "showAs": "busy",
         },
+        name,
     )
 
     # Sent from a background worker so scheduling doesn't wait on the SMTP
@@ -2112,7 +2023,15 @@ def create_interview_schedule(
         delayed=False,
     )
 
-    frappe.msgprint("✅ Event created successfully. Outlook invite sent.")
+    if panel_invite_sent:
+        frappe.msgprint("✅ Event created successfully. Outlook invite sent.")
+    else:
+        frappe.msgprint(
+            "The candidate email was sent, but the Outlook invite did <b>not</b> reach the "
+            "interviewer(s). Click <b>Modify The Schedule</b> and save to send it again.",
+            title="Interviewer invite not sent",
+            indicator="red",
+        )
 
     if name:
         frappe.db.set_value(
@@ -2123,7 +2042,41 @@ def create_interview_schedule(
         )
         _save_interview_schedule_hybrid_event_id(name, "")
 
-    return {"event_id": event_id, "join_url": join_web_url, "is_online": is_online}
+    return {
+        "event_id": event_id,
+        "join_url": join_web_url,
+        "is_online": is_online,
+        "panel_invite_sent": panel_invite_sent,
+    }
+
+
+def _patch_scholarship_panel_onto_event(event_url, headers, payload, schedule_name):
+    """PATCH the panel (attendees + body) onto a just-created Scholarship event.
+    True when Graph accepted it. An error reply means Graph applied nothing
+    and sent no invite, so it is tried once more; a timeout is not retried,
+    because the first PATCH may still have gone through and a second one
+    would send the panel a duplicate invite. Every failure goes to the
+    Error Log with Graph's reply."""
+    import time
+
+    detail = ""
+    for attempt in (1, 2):
+        try:
+            res = requests.patch(event_url, headers=headers, json=payload, timeout=60)
+        except requests.exceptions.RequestException as err:
+            detail = f"attempt {attempt}: {err}"
+            break
+        if res.ok:
+            return True
+        detail = f"attempt {attempt}: HTTP {res.status_code} {res.text[:1500]}"
+        if attempt == 1:
+            time.sleep(2)
+
+    frappe.log_error(
+        title="Scholarship panel invite PATCH failed",
+        message=f"Interview Schedule {schedule_name}: {detail}",
+    )
+    return False
 
 
 @frappe.whitelist()

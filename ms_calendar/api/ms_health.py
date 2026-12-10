@@ -16,13 +16,8 @@ from ms_calendar.api.msgraph import (
 # Field's panel-feedback helpers (one feedback link per invite, personal
 # links in reminders, candidate kept off panel emails) — shared with Health.
 from ms_calendar.api.ms_field import (
-    FEEDBACK_REMINDER_SUBJECT,
-    _feedback_reminder_sent_since,
     _field_panelist_names,
-    _field_personal_feedback_url,
     _field_without_candidate,
-    _outgoing_sender,
-    _send_panel_feedback_reminders,
 )
 
 # Health Interview Schedule's "Application ID" (application_id) Link always
@@ -187,8 +182,8 @@ def _health_feedback_round(interview_round, role=None):
     application_status at scheduling time, mapped through ROUND_ALIASES,
     falling back to "Round One" when the applicant's sub-unit has no form
     for that round (PG/MBBS Fellowship have no Round Three or Visit form).
-    Shared by _health_feedback_url and send_interviewer_feedback_reminders
-    so the reminder checks the same form the interviewer's link opens."""
+    Shared by _health_feedback_url and _health_feedback_submitted (the
+    reminders, api/feedback_reminders.py) so the reminder checks the same form the interviewer's link opens."""
     status = str(interview_round or "").strip()
     round_name = ROUND_ALIASES.get(status, status)
     if round_name not in FEEDBACK_FORM_URLS[_resolve_sub_unit(role)]:
@@ -1686,7 +1681,7 @@ def cancel_interview_event(name, reason=None):
 
 
 # Round -> which of the four real feedback doctypes to check for a
-# submission — used by send_interviewer_feedback_reminders below. Every
+# submission — used by _health_feedback_submitted below (reminders). Every
 # feedback web form in FEEDBACK_FORM_URLS (PG Fellowship, MBBS Fellowship
 # and Hospital and Urban alike) writes into one of these same four
 # doctypes, so this one map covers all three sub-units.
@@ -1707,110 +1702,6 @@ ROUND_TO_FEEDBACK_DOCTYPE = {
 }
 
 
-def send_interviewer_feedback_reminders():
-    """Runs daily (see hooks.py's scheduler_events["daily"] entry).
-
-    Starting 1 day after an interview's end time, sends a daily reminder to
-    every interviewer on the schedule until feedback for that applicant has
-    been submitted in the round's feedback doctype (ROUND_TO_FEEDBACK_DOCTYPE,
-    for the same round _health_feedback_url links to), or 7
-    days have passed since the interview ended, whichever comes first — then
-    sets reminder_sent so the schedule isn't checked again. Only feedback
-    created on or after the interview date counts, so an earlier interview
-    in the same round for the same applicant doesn't close this one out.
-    """
-    now = frappe.utils.now_datetime()
-
-    # Cancelled interviews never happened, so there's no feedback to chase.
-    # Rescheduling one resets is_cancelled to 0 (create_interview_event),
-    # which brings it back into this queue automatically.
-    schedules = frappe.get_all(
-        "Health Interview Schedule",
-        filters={"reminder_sent": 0, "is_cancelled": 0},
-        fields=[
-            "name",
-            "application_id",
-            "applicants_name",
-            "role",
-            "organizer_email",
-            "interview_date",
-            "end_time",
-            "interview_round",
-        ],
-    )
-
-    for s in schedules:
-        if not (s.interview_date and s.end_time and s.application_id):
-            continue
-
-        try:
-            end_dt = frappe.utils.get_datetime(f"{s.interview_date} {s.end_time}")
-        except Exception:
-            continue
-
-        elapsed = now - end_dt
-        if elapsed < timedelta(days=1):
-            continue
-
-        doc = frappe.get_doc("Health Interview Schedule", s.name)
-        # Panel only — never the candidate (attendees).
-        interviewer_emails = _field_without_candidate(
-            _schedule_interviewer_emails(doc), doc.get("attendees")
-        )
-
-        if not interviewer_emails:
-            frappe.db.set_value("Health Interview Schedule", s.name, "reminder_sent", 1)
-            frappe.db.commit()
-            continue
-
-        if _health_feedback_submitted(s):
-            frappe.db.set_value("Health Interview Schedule", s.name, "reminder_sent", 1)
-            frappe.db.commit()
-            continue
-
-        if elapsed > timedelta(days=7):
-            frappe.db.set_value("Health Interview Schedule", s.name, "reminder_sent", 1)
-            frappe.db.commit()
-            continue
-
-        feedback_url = _health_feedback_url(
-            s.interview_round, s.application_id, s.applicants_name, s.role
-        )
-        reminder_body = _health_reminder_body(s, feedback_url)
-
-        sender_arg = {}
-        if s.organizer_email and frappe.db.exists(
-            "Email Account", {"email_id": s.organizer_email, "enable_outgoing": 1}
-        ):
-            sender_arg = {"sender": s.organizer_email}
-
-        names = _field_panelist_names(interviewer_emails)
-        for email in interviewer_emails:
-            # Each interviewer's own link (as in the invite) — the form opens
-            # with their name filled in and their saved draft loaded.
-            body = reminder_body.replace(
-                feedback_url,
-                _field_personal_feedback_url(feedback_url, email, names.get(email, "")),
-            )
-            try:
-                frappe.sendmail(
-                    recipients=[email],
-                    subject=f"{FEEDBACK_REMINDER_SUBJECT} – {s.applicants_name}",
-                    message=body,
-                    delayed=False,
-                    reference_doctype="Health Interview Schedule",
-                    reference_name=s.name,
-                    **sender_arg,
-                )
-            except Exception:
-                frappe.log_error(
-                    title="Health Interview Feedback Reminder Error",
-                    message=frappe.get_traceback()[:2000],
-                )
-
-        frappe.db.commit()
-
-
 def _health_feedback_submitted(s):
     """Any feedback for the applicant in this round's feedback doctype since
     the interview date (see ROUND_TO_FEEDBACK_DOCTYPE)."""
@@ -1821,89 +1712,6 @@ def _health_feedback_submitted(s):
         feedback_doctype,
         {"applicant_id": s.application_id, "creation": [">=", s.interview_date]},
     )
-
-
-def _health_reminder_body(s, feedback_url):
-    return f"""
-        <p>Hi,</p>
-        <p>This is a reminder that the interview with <b>{s.applicants_name}</b>
-        for the role of <b>{s.role or ''}</b> has concluded, and your feedback
-        is still pending.</p>
-        <p><strong>Feedback form:</strong>
-        <a href="{feedback_url}" target="_blank">Click here</a></p>
-        <p>You can click <b>Save</b> on the form to keep a draft and finish it
-        later; your feedback is recorded only when you click <b>Submit</b>.</p>
-        <p>Regards,<br>People Function<br>Azim Premji Foundation</p>
-        """
-
-
-def send_interviewer_first_feedback_reminder():
-    """Runs every 5 minutes (see hooks.py scheduler_events["cron"]) — same as
-    Field's send_field_interview_first_feedback_reminder.
-
-    Sends the FIRST "feedback pending" reminder 5 minutes after an interview
-    ends, if no feedback has been submitted yet. Each panel member gets their
-    own link. Sent as Communications on the schedule (no first_reminder_sent
-    field on Health Interview Schedule), so it is sent only once. The daily
-    send_interviewer_feedback_reminders takes over from day 1."""
-    now = frappe.utils.now_datetime()
-    schedules = frappe.get_all(
-        "Health Interview Schedule",
-        filters={
-            "reminder_sent": 0,
-            "is_cancelled": 0,
-            "event_id": ["is", "set"],
-            # Only interviews that may have just ended.
-            "interview_date": ["between", [frappe.utils.add_days(now.date(), -1), now.date()]],
-        },
-        fields=[
-            "name",
-            "application_id",
-            "applicants_name",
-            "role",
-            "organizer_email",
-            "interview_date",
-            "end_time",
-            "interview_round",
-        ],
-    )
-
-    for s in schedules:
-        if not (s.interview_date and s.end_time and s.application_id):
-            continue
-        try:
-            end_dt = frappe.utils.get_datetime(f"{s.interview_date} {s.end_time}")
-        except Exception:
-            continue
-        elapsed = now - end_dt
-        # Older than a day: the daily job covers it.
-        if elapsed < timedelta(minutes=5) or elapsed > timedelta(days=1):
-            continue
-        if _health_feedback_submitted(s):
-            continue
-        if _feedback_reminder_sent_since("Health Interview Schedule", s.name, end_dt):
-            continue
-
-        doc = frappe.get_doc("Health Interview Schedule", s.name)
-        interviewer_emails = _field_without_candidate(
-            _schedule_interviewer_emails(doc), doc.get("attendees")
-        )
-        if not interviewer_emails:
-            continue
-
-        feedback_url = _health_feedback_url(
-            s.interview_round, s.application_id, s.applicants_name, s.role
-        )
-        _send_panel_feedback_reminders(
-            "Health Interview Schedule",
-            s.name,
-            interviewer_emails,
-            f"{FEEDBACK_REMINDER_SUBJECT} – {s.applicants_name}",
-            _health_reminder_body(s, feedback_url),
-            feedback_url,
-            sender=_outgoing_sender(s.organizer_email),
-        )
-        frappe.db.commit()
 
 
 def send_candidate_interview_reminders():

@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo
 from ms_calendar.api.ms_field import (
     _field_panel_feedback_block,
     _field_panelist_names,
-    _field_personal_feedback_url,
     _field_without_candidate,
 )
 
@@ -1575,7 +1574,7 @@ def update_interview_event(
     # Same feedback-form link create_interview_event sends the interviewer —
     # a reschedule without it left anyone whose interview got rescheduled
     # (common) with no working feedback link until the next-day reminder
-    # job (send_interviewer_feedback_reminders) eventually caught it.
+    # job eventually caught it.
     feedback_html = _field_panel_feedback_block(
         _phil_feedback_url(application_id, Applicants_name, Applicants_Role),
         interviewer_list + hybrid_list,
@@ -2171,25 +2170,6 @@ def send_interview_email_again(name, emails=None, include_candidate=0):
     return {"sent": sent}
 
 
-_FEEDBACK_REMINDER_FIELDS = [
-    "name",
-    "application_id",
-    "applicants_name",
-    "role",
-    "organizer_email",
-    "interview_date",
-    "end_time",
-]
-
-# Only interviews that were actually sent out (event_id set) and not
-# cancelled - a cancelled interview has nothing to give feedback on.
-_FEEDBACK_REMINDER_FILTERS = {
-    "reminder_sent": 0,
-    "is_cancelled": 0,
-    "event_id": ["is", "set"],
-}
-
-
 def _pending_feedback_interviewers(schedule_name, application_id):
     """Interviewers on the schedule (main group plus, in Hybrid mode, the
     Hybrid Interview Email group) who haven't submitted a Philanthrophy
@@ -2208,8 +2188,12 @@ def _pending_feedback_interviewers(schedule_name, application_id):
         "Philanthrophy Feedback Form",
         # This interview's feedback only, not an earlier round's.
         filters={"applicant_id": application_id, "creation": [">=", doc.creation]},
-        fields=["email", "owner", "interviewer_name"],
+        fields=["email", "owner", "interviewer_name", "interview_feedback_type"],
     ):
+        if fb.interview_feedback_type == "Consolidated":
+            # One feedback for the whole panel, even when only the
+            # submitter's name was typed (live FBK252714: "Rajita Kurup").
+            return interviewer_emails, []
         submitted_emails |= _feedback_panel_emails(fb, interviewer_emails, names)
     pending = [e for e in interviewer_emails if e not in submitted_emails]
     return interviewer_emails, pending
@@ -2303,160 +2287,6 @@ def _feedback_panel_emails(fb, panel_emails, names):
     if owner in panel_emails:
         return {owner}
     return set()
-
-
-def _send_feedback_reminder(s, pending_emails, error_title):
-    feedback_url = _phil_feedback_url(s.application_id, s.applicants_name, s.role)
-    reminder_body = f"""
-    <p>Hi,</p>
-    <p>This is a reminder that the interview with <b>{s.applicants_name}</b>
-    for the role of <b>{s.role or ''}</b> has concluded, and your feedback
-    is still pending.</p>
-    <p><strong>Feedback form:</strong>
-    <a href="{feedback_url}" target="_blank">Click here</a></p>
-    <p>You can click <b>Save</b> on the form to keep a draft and finish it
-    later; your feedback is recorded only when you click <b>Submit</b>.</p>
-    <p>Regards,<br>People Function<br>Azim Premji Foundation</p>
-    """
-
-    sender_arg = {}
-    if s.organizer_email and frappe.db.exists(
-        "Email Account", {"email_id": s.organizer_email, "enable_outgoing": 1}
-    ):
-        sender_arg = {"sender": s.organizer_email}
-
-    names = _field_panelist_names(pending_emails)
-    for email in pending_emails:
-        # Each interviewer's own link — the form opens with their name filled
-        # in and their saved draft loaded.
-        body = reminder_body.replace(
-            feedback_url, _field_personal_feedback_url(feedback_url, email, names.get(email, ""))
-        )
-        try:
-            frappe.sendmail(
-                recipients=[email],
-                subject=f"Reminder: Interview Feedback Pending – {s.applicants_name}",
-                message=body,
-                delayed=False,
-                reference_doctype="Philanthropy Interview Schedule",
-                reference_name=s.name,
-                **sender_arg,
-            )
-        except Exception:
-            frappe.log_error(
-                title=error_title,
-                message=frappe.get_traceback()[:2000],
-            )
-
-
-def send_interviewer_feedback_reminders():
-    """Runs once daily (see hooks.py scheduler_events["daily"]).
-
-    Starting 2 days after an interview's end time, sends a daily reminder to
-    any interviewer who hasn't yet submitted a matching Philanthrophy
-    Feedback Form. Stops re-checking a schedule (sets reminder_sent) once
-    every interviewer has submitted, or once 7 days have passed since the
-    interview ended, whichever comes first. The very first reminder (at the
-    24-hour mark) is sent separately by
-    send_interviewer_first_feedback_reminder() - this job only handles
-    day 2 onward, so the two never land on the same day.
-    """
-    now = frappe.utils.now_datetime()
-
-    schedules = frappe.get_all(
-        "Philanthropy Interview Schedule",
-        filters=_FEEDBACK_REMINDER_FILTERS,
-        fields=_FEEDBACK_REMINDER_FIELDS,
-    )
-
-    for s in schedules:
-        if not (s.interview_date and s.end_time and s.application_id):
-            continue
-
-        try:
-            end_dt = frappe.utils.get_datetime(f"{s.interview_date} {s.end_time}")
-        except Exception:
-            continue
-
-        elapsed = now - end_dt
-        if elapsed < timedelta(days=2):
-            continue
-
-        interviewer_emails, pending_emails = _pending_feedback_interviewers(
-            s.name, s.application_id
-        )
-
-        if not pending_emails or elapsed > timedelta(days=7):
-            # No interviewers, everyone has submitted, or a full week of
-            # daily reminders has gone by - nothing left to chase.
-            frappe.db.set_value(
-                "Philanthropy Interview Schedule", s.name, "reminder_sent", 1
-            )
-            frappe.db.commit()
-            continue
-
-        _send_feedback_reminder(
-            s, pending_emails, "Interview Feedback Reminder Error"
-        )
-
-        # Do NOT mark reminder_sent here - keep re-checking daily until
-        # everyone submits or the 7-day window above closes it out.
-        frappe.db.commit()
-
-
-def send_interviewer_first_feedback_reminder():
-    """Runs every 5 minutes (see hooks.py scheduler_events["cron"]).
-
-    Sends the FIRST feedback reminder as soon as 24 hours have passed
-    since a Philanthropy interview's end time, to every interviewer who
-    hasn't submitted a Philanthrophy Feedback Form yet. Running every 5
-    minutes means it goes out within minutes of the 24-hour mark, whatever
-    time of day the interview ended. Marks first_reminder_sent so this
-    never fires twice for the same schedule - the daily
-    send_interviewer_feedback_reminders() job takes over from day 2.
-    """
-    now = frappe.utils.now_datetime()
-
-    schedules = frappe.get_all(
-        "Philanthropy Interview Schedule",
-        filters={**_FEEDBACK_REMINDER_FILTERS, "first_reminder_sent": 0},
-        fields=_FEEDBACK_REMINDER_FIELDS,
-    )
-
-    for s in schedules:
-        if not (s.interview_date and s.end_time and s.application_id):
-            continue
-
-        try:
-            end_dt = frappe.utils.get_datetime(f"{s.interview_date} {s.end_time}")
-        except Exception:
-            continue
-
-        elapsed = now - end_dt
-        if elapsed < timedelta(days=1):
-            continue
-
-        if elapsed > timedelta(days=2):
-            # Interview ended over 2 days ago (e.g. schedules that existed
-            # before this job did) - the daily job already covers it, so
-            # don't send a late "first" reminder on top.
-            frappe.db.set_value(
-                "Philanthropy Interview Schedule", s.name, "first_reminder_sent", 1
-            )
-            frappe.db.commit()
-            continue
-
-        _, pending_emails = _pending_feedback_interviewers(s.name, s.application_id)
-
-        if pending_emails:
-            _send_feedback_reminder(
-                s, pending_emails, "Interview First Feedback Reminder Error"
-            )
-
-        frappe.db.set_value(
-            "Philanthropy Interview Schedule", s.name, "first_reminder_sent", 1
-        )
-        frappe.db.commit()
 
 
 def send_candidate_interview_reminders():

@@ -7,9 +7,9 @@ that form (Enablers → ms_enablers, Finance Fellowship → ms_finance):
   "Who is filling this feedback?" — public/js/feedback_form_draft.js, which
   also gives the form Save draft);
 - the registration form PDF attached to the panel invite;
-- "feedback pending" reminders until each panel member has submitted (5
-  minutes after the interview, then daily for a week) and the "feedback
-  submitted" email to the panel.
+- who is still pending (the "feedback pending" reminders themselves are in
+  api/feedback_reminders.py, for every unit) and the "feedback submitted"
+  email to the panel.
 
 ms_enablers / ms_finance import this module, so it imports them only inside
 functions.
@@ -18,17 +18,12 @@ functions.
 import base64
 import json
 import re
-from datetime import timedelta
 
 import frappe
 from frappe import _
 from frappe.utils import (
-	add_days,
 	escape_html,
-	get_datetime,
 	getdate,
-	now_datetime,
-	nowdate,
 	strip_html,
 )
 from frappe.utils.file_manager import save_file
@@ -44,9 +39,6 @@ IN_PERSON = "In-person"
 HYBRID = "Hybrid"
 # Earlier name of Hybrid (one Teams link for everyone, panel in person).
 LEGACY_HYBRID = "In-person + MS Teams"
-
-FIRST_REMINDER_AFTER = timedelta(minutes=5)
-REMINDER_DAYS = 7
 
 
 # ---------------------------------------------------------------- mode + panel
@@ -335,14 +327,21 @@ def submitted_emails(schedule, f=None):
 	return {e.strip().lower() for row in rows for e in (row or "").split(",") if e.strip()}
 
 
+def consolidated_submitted(schedule, f=None):
+	"""A "Consolidated" feedback is the whole panel's, even when its email
+	field holds only the submitter's (live FFFB-00001)."""
+	f = f or flow(schedule)
+	return frappe.db.exists(
+		f.feedback_doctype, {"interview_schedule": schedule.name, "interview_feedback_type": "Consolidated"}
+	)
+
+
 def pending_panel(schedule, f=None):
 	"""Panel members (not CC) who haven't submitted feedback yet."""
+	if consolidated_submitted(schedule, f):
+		return []
 	done = submitted_emails(schedule, f)
 	return [e for e in panel_members(schedule) if e.lower() not in done]
-
-
-def _end(row):
-	return get_datetime(f"{row.interview_date} {row.end_time}")
 
 
 def _button(link, label):
@@ -350,82 +349,6 @@ def _button(link, label):
 		f'<p><a href="{escape_html(link)}" style="display:inline-block;background:#1f3a5f;color:#ffffff;'
 		f'padding:10px 22px;text-decoration:none;border-radius:4px;font-weight:600;">{escape_html(label)}</a></p>'
 	)
-
-
-def remind_panel(name):
-	"""One "feedback pending" email per panel member who hasn't submitted,
-	with their own link (opens the form with their name filled in)."""
-	schedule = frappe.get_doc(SCHEDULE_DOCTYPE, name)
-	f = flow(schedule)
-	pending = pending_panel(schedule, f)
-	if not pending:
-		return 0
-	names = member_names(pending)
-	start = get_datetime(f"{schedule.interview_date} {schedule.start_time}")
-	for email in pending:
-		name_ = names.get(email.lower()) or ""
-		frappe.sendmail(
-			recipients=[email],
-			subject=f"Reminder: Interview Feedback Pending – {schedule.applicant_name} – {schedule.interview_round}",
-			message=(
-				f"<p>Dear {escape_html(name_ or 'Panel member')},</p>"
-				f"<p>Your feedback for the {f.word} with <b>{escape_html(schedule.applicant_name or '')}</b> "
-				f"({escape_html(schedule.application_id)}, {escape_html(f.role)}, {escape_html(schedule.interview_round)}) "
-				f"on {start.strftime('%d %b %Y, %I:%M %p')} is still pending.</p>"
-				"<p>Kindly share it using the link below. You can <b>Save</b> a draft and come back to it — "
-				"it is shared with the team only when you click <b>Submit</b>.</p>"
-				+ _button(personal_feedback_link(f.base_link, email, name_), "Open Feedback Form")
-				+ "<p>Regards,<br>People Function<br>Azim Premji Foundation</p>"
-			),
-			reference_doctype=SCHEDULE_DOCTYPE,
-			reference_name=schedule.name,
-			**_sender(f.settings),
-		)
-	return len(pending)
-
-
-def _reminder_candidates(**filters):
-	return frappe.get_all(
-		SCHEDULE_DOCTYPE,
-		filters=dict({"status": ["in", ["Scheduled", "Completed"]], "event_id": ["is", "set"]}, **filters),
-		fields=["name", "interview_date", "end_time", "first_reminder_sent", "last_reminder_on"],
-	)
-
-
-def _run(name, fn, updates):
-	try:
-		fn(name)
-		frappe.db.set_value(SCHEDULE_DOCTYPE, name, updates, update_modified=False)
-		frappe.db.commit()
-	except Exception:
-		frappe.db.rollback()
-		frappe.log_error(title="ENABLERS_FEEDBACK_REMINDER", message=f"{name}\n{frappe.get_traceback()}")
-
-
-def send_first_feedback_reminders():
-	"""Every 5 minutes: first reminder 5 minutes after the interview ends.
-	Interviews that ended more than a day ago are only marked (no flood of
-	old reminders); the daily job takes over from day 1."""
-	now = now_datetime()
-	for row in _reminder_candidates(first_reminder_sent=0, interview_date=[">=", add_days(nowdate(), -2)]):
-		end = _end(row)
-		if now < end + FIRST_REMINDER_AFTER:
-			continue
-		if now - end > timedelta(days=1):
-			frappe.db.set_value(SCHEDULE_DOCTYPE, row.name, "first_reminder_sent", 1, update_modified=False)
-			frappe.db.commit()
-			continue
-		_run(row.name, remind_panel, {"first_reminder_sent": 1})
-
-
-def send_daily_feedback_reminders():
-	"""Daily: every panel member still pending, for interviews that ended 1–7
-	days ago (stops as soon as they submit)."""
-	today = getdate(nowdate())
-	for row in _reminder_candidates(interview_date=["between", [add_days(today, -REMINDER_DAYS), add_days(today, -1)]]):
-		if row.last_reminder_on and getdate(row.last_reminder_on) == today:
-			continue
-		_run(row.name, remind_panel, {"last_reminder_on": today, "first_reminder_sent": 1})
 
 
 # ---------------------------------------------------------------- feedback submitted
@@ -473,6 +396,7 @@ def _email_panel_submitted(schedule, f, fb):
 
 def enqueue_feedback_submitted(doc):
 	"""From the feedback forms' after_insert — keeps Submit fast."""
+	# Reminders are in api/feedback_reminders.py (all units).
 	frappe.enqueue(
 		on_feedback_submitted,
 		queue="short",
