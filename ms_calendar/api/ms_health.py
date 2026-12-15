@@ -1724,6 +1724,10 @@ def send_candidate_interview_reminders():
     before the interview regardless of its time of day — see the identical
     fix applied to send_candidate_interview_reminders in ms_philanthropy.py.
     """
+    from ms_calendar.api.feedback_reminders import reminders_blocked
+
+    if reminders_blocked():
+        return
     now = frappe.utils.now_datetime()
 
     schedules = frappe.get_all(

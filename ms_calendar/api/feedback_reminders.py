@@ -13,6 +13,11 @@ The rule (agreed with the recruitment team, December 2026):
   pending.
 - Mails go out only between 8:30 am and 6 pm. A reminder that falls due
   outside those hours waits for 8:30 am.
+- No reminder ever goes out from UAT (reminders_blocked).
+- Each unit sends from its own mailbox: Field field.recruitment@, Philanthropy
+  grants.recruitment@, Health health.jobs@ / health.fellowship@, Scholarship
+  recruitment.scholarship@, Enablers enablers.jobs@, Finance Fellowship
+  finance.fellowship@ (unit_mailbox).
 
 Nobody who has submitted gets a reminder:
 
@@ -45,6 +50,20 @@ STOP_AFTER = timedelta(days=4)
 
 WORK_START = time(8, 30)
 WORK_END = time(18, 0)
+
+
+def reminders_blocked():
+	"""True on UAT, or where site_config has "block_reminder_emails": 1.
+
+	UAT holds copies of live interviews, but feedback submitted on live never
+	reaches it, so reminders from UAT go to real people for feedback they have
+	already given (10 Dec 2026: 102 such mails). Every reminder job checks this
+	first."""
+	if frappe.conf.get("block_reminder_emails"):
+		return True
+	from frappe.utils import get_url
+
+	return any("uat-careers" in (x or "") for x in (frappe.local.site, get_url()))
 
 
 def in_working_hours(now=None):
@@ -162,10 +181,10 @@ def _enablers_personal_link(link, email, name):
 	return personal_feedback_link(link, email, name)
 
 
-def _enablers_sender(s, doc):
-	from ms_calendar.api.enablers_panel import _sender, flow
+def _enablers_mailbox(s, doc):
+	from ms_calendar.api.enablers_panel import is_fellowship_schedule
 
-	return _sender(flow(doc).settings).get("sender") or _outgoing_sender(s.organizer_email)
+	return FINANCE_FELLOWSHIP_MAILBOX if is_fellowship_schedule(doc) else ENABLERS_MAILBOX
 
 
 def _field_feedback_doctypes():
@@ -186,6 +205,17 @@ def _scholarship_feedback_doctypes():
 	return set(SCHOLARSHIP_FEEDBACK_DOCTYPES.values())
 
 
+# Each unit's reminders go from that unit's own recruitment mailbox. The
+# schedule's organizer is kept only when it is one of the unit's mailboxes
+# (Health has two); a person's address as organizer is not used.
+_DOMAIN = "@azimpremjifoundation.org"
+FIELD_MAILBOX = "field.recruitment" + _DOMAIN
+PHILANTHROPY_MAILBOXES = ("grants.recruitment" + _DOMAIN, "jobs.philanthropy" + _DOMAIN)
+HEALTH_MAILBOXES = ("health.jobs" + _DOMAIN, "health.fellowship" + _DOMAIN)
+SCHOLARSHIP_MAILBOX = "recruitment.scholarship" + _DOMAIN
+ENABLERS_MAILBOX = "enablers.jobs" + _DOMAIN
+FINANCE_FELLOWSHIP_MAILBOX = "finance.fellowship" + _DOMAIN
+
 _COMMON_FIELDS = ["name", "application_id", "role", "interview_round", "organizer_email", "owner", "interview_date", "start_time", "end_time"]
 
 UNITS = (
@@ -196,6 +226,7 @@ UNITS = (
 		pending=_field_pending,
 		link=_field_link,
 		feedback_doctypes=_field_feedback_doctypes,
+		mailboxes=(FIELD_MAILBOX,),
 		signature="Recruitment Team",
 	),
 	frappe._dict(
@@ -205,6 +236,7 @@ UNITS = (
 		pending=_phil_pending,
 		link=_phil_link,
 		feedback_doctypes=lambda: {"Philanthrophy Feedback Form"},
+		mailboxes=PHILANTHROPY_MAILBOXES,
 		signature="People Function",
 	),
 	frappe._dict(
@@ -214,6 +246,7 @@ UNITS = (
 		pending=_health_pending,
 		link=_health_link,
 		feedback_doctypes=_health_feedback_doctypes,
+		mailboxes=HEALTH_MAILBOXES,
 		signature="People Function",
 	),
 	frappe._dict(
@@ -224,6 +257,7 @@ UNITS = (
 		pending=_scholarship_pending,
 		link=_scholarship_link,
 		feedback_doctypes=_scholarship_feedback_doctypes,
+		mailboxes=(SCHOLARSHIP_MAILBOX,),
 		signature="People Function",
 	),
 	frappe._dict(
@@ -234,7 +268,7 @@ UNITS = (
 		pending=_enablers_pending,
 		link=_enablers_link,
 		personal_link=_enablers_personal_link,
-		sender=_enablers_sender,
+		mailbox=_enablers_mailbox,
 		feedback_doctypes=lambda: {"Enablers Feedback Form", "Finance Fellowship Feedback Form"},
 		signature="People Function",
 	),
@@ -245,6 +279,8 @@ UNITS = (
 def send_feedback_reminders():
 	"""Every 10 minutes (hooks.py): sends whatever reminder is due, in working
 	hours only."""
+	if reminders_blocked():
+		return
 	now = now_datetime()
 	if not in_working_hours(now):
 		return
@@ -317,8 +353,23 @@ def _outgoing_sender(organizer_email):
 	return sender(organizer_email)
 
 
+def unit_mailbox(unit, s, doc):
+	"""The unit's own mailbox for this schedule: the organizer if it is one of
+	the unit's mailboxes, else the unit's first mailbox."""
+	if unit.get("mailbox"):
+		return unit.mailbox(s, doc)
+	organizer = (s.organizer_email or "").strip().lower()
+	return organizer if organizer in unit.mailboxes else unit.mailboxes[0]
+
+
 def _sender(unit, s, doc):
-	return unit.sender(s, doc) if unit.get("sender") else _outgoing_sender(s.organizer_email)
+	"""Send from the unit's mailbox, shown with its Email Account name. A
+	site without that outgoing account (ms.local, UAT) uses its default one."""
+	mailbox = unit_mailbox(unit, s, doc)
+	account = frappe.db.get_value("Email Account", {"email_id": mailbox, "enable_outgoing": 1}, "name")
+	if account:
+		return f"{account} <{mailbox}>"
+	return _outgoing_sender(None)
 
 
 def _names(emails):

@@ -976,7 +976,7 @@ scheduler_events = {
 	"cron": {
 		# "Feedback pending" reminders, every unit: 24 h and 48 h to the panel
 		# members still pending, then 72 h to the recruiter only; sent only
-		# 8:30 am - 6 pm (api/feedback_reminders.py).
+		# 8:30 am - 6 pm, never on UAT (api/feedback_reminders.py).
 		"*/10 * * * *": [
 			"ms_calendar.api.feedback_reminders.send_feedback_reminders",
 		],
