@@ -742,10 +742,12 @@ def job_opening_query(user=None):
 
 
 def job_opening_permission(doc, ptype=None, user=None):
-	"""has_permission: same rule as job_opening_query for single documents."""
+	"""has_permission: same rule as job_opening_query for single documents.
+
+	Frappe reads any falsy return (None included) as a deny, so other users get True."""
 	roles = frappe.get_roles(user or frappe.session.user)
 	if "System Manager" in roles or "University Recruiter" not in roles:
-		return None
+		return True
 	return doc.unit == UNIT
 
 
