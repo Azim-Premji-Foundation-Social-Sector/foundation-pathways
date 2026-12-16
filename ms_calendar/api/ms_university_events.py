@@ -9,6 +9,7 @@ document name.
 from datetime import datetime, timedelta, timezone
 
 import frappe
+import requests
 from frappe import _
 from frappe.utils import (
 	cint,
@@ -16,6 +17,7 @@ from frappe.utils import (
 	escape_html,
 	flt,
 	get_datetime,
+	get_timedelta,
 	get_url,
 	get_url_to_form,
 	getdate,
@@ -192,7 +194,8 @@ def document_collection_after_insert(doc, method=None):
 # ---------------------------------------------------------------- University Interview Schedule
 def schedule_validate(doc, method=None):
 	app = frappe.get_doc(U.APP, doc.application)
-	if app.application_status in U.CLOSED_STATUSES:
+	# Cancelling must still work after the candidate is rejected or withdraws.
+	if doc.status != "Cancelled" and app.application_status in U.CLOSED_STATUSES:
 		frappe.throw(_("{0} is {1} — no interviews can be scheduled.").format(app.full_name, app.application_status))
 	if doc.is_new() or not doc.interview_round:
 		if app.current_stage not in U.INTERVIEW_STAGES:
@@ -202,7 +205,7 @@ def schedule_validate(doc, method=None):
 				)
 			)
 		doc.interview_round = app.current_stage
-	if doc.from_time and doc.to_time and str(doc.to_time) <= str(doc.from_time):
+	if doc.from_time and doc.to_time and get_timedelta(str(doc.to_time)) <= get_timedelta(str(doc.from_time)):
 		frappe.throw(_("The end time must be after the start time."))
 	# One row per panel member (same name + email twice → once).
 	seen, rows = set(), []
@@ -236,8 +239,13 @@ def _where(s):
 	parts = []
 	if s.mode != "In-Person" and s.meeting_link:
 		parts.append(f'MS Teams: <a href="{escape_html(s.meeting_link)}">{escape_html(s.meeting_link)}</a>')
-	if s.mode != "Online (MS Teams)" and s.venue:
-		parts.append(f"Venue: {escape_html(s.venue)}")
+	if s.mode != "Online (MS Teams)":
+		if s.get("meeting_room"):
+			parts.append(f"Room: {escape_html(s.get('meeting_room'))}")
+		if s.venue:
+			parts.append(f"Venue: {escape_html(s.venue)}")
+		if s.get("google_map_link"):
+			parts.append(f'<a href="{escape_html(s.get("google_map_link"))}">Google Maps</a>')
 	return "<br>".join(parts) or escape_html(s.mode)
 
 
@@ -299,41 +307,178 @@ def _panel_documents(s, app):
 	return html
 
 
+def _cc(s):
+	"""Addresses of "Interviewers CC Email" (optional on the Outlook invite)."""
+	emails = [(r.get("interviewer_email") or "").strip() for r in s.get("interviewers_cc_email") or []]
+	panel = {(p.email or "").strip().lower() for p in s.panel_members}
+	return [e for e in emails if e and e.lower() not in panel]
+
+
+def _topic(s):
+	return f"<p><b>Topic / material:</b> {escape_html(s.topic)}</p>" if s.topic else ""
+
+
+def _panel_mail(s, app, prefix="", member=None, teams=("", "", "")):
+	"""(subject, body) of the panel's invite: one member's email, or the whole
+	panel's Outlook event when no member is given."""
+	names = ", ".join(p.member_name for p in s.panel_members if p.member_name)
+	where = _where(s)
+	if teams[0]:
+		from ms_calendar.api.ms_health import _health_meeting_html
+
+		where = _where(frappe._dict(s.as_dict(), meeting_link=None)) + _health_meeting_html(*teams)
+	body = (
+		f"<p>Dear {escape_html(member.member_name if member else 'panel members')},</p>"
+		f"<p>You are on the panel ({escape_html(names)}) for the <b>{s.interview_round}</b> of "
+		f"<b>{escape_html(app.full_name)}</b> for {escape_html(app.job_title)} ({escape_html(app.campus)}).</p>"
+		f"<p><b>When:</b> {_when(s)}<br><b>Where:</b> {where}</p>{_topic(s)}"
+		+ (f"<p>{escape_html(s.message_to_panel)}</p>" if s.message_to_panel else "")
+		+ _panel_documents(s, app)
+		+ "<p>After the interview please submit your feedback (each member separately, or one member for the panel "
+		"after the debrief — tick “final” on the consolidated one). Feedback cannot be changed once submitted.</p>"
+		+ U.button(s.feedback_link, "Submit feedback")
+	)
+	return f"{prefix}Panel: {s.interview_round} – {app.full_name} – {app.job_title}", body
+
+
 def _send_invites(s, prefix="", method="REQUEST"):
+	"""Emails the candidate, and the panel too unless they are on an Outlook event."""
 	app = frappe.get_doc(U.APP, s.application)
-	panel = [p.email for p in s.panel_members if p.email]
+	outlook = bool(s.get("event_id"))
+	panel = [] if outlook else [p.email for p in s.panel_members if p.email]
 	ics = [{"fname": "Interview.ics", "fcontent": _ics(s, method, [app.email, *panel])}]
-	topic = f"<p><b>Topic / material:</b> {escape_html(s.topic)}</p>" if s.topic else ""
 	U.send(
 		app.email,
 		f"{prefix}Azim Premji University – {s.interview_round} ({app.job_title})",
 		f"<p>Dear {escape_html(app.full_name)},</p>"
 		f"<p>{'Your interview was rescheduled. ' if prefix else ''}We would like to invite you for the "
 		f"<b>{s.interview_round}</b> for <b>{escape_html(app.job_title)}</b>.</p>"
-		f"<p><b>When:</b> {_when(s)}<br><b>Where:</b> {_where(s)}</p>{topic}"
+		f"<p><b>When:</b> {_when(s)}<br><b>Where:</b> {_where(s)}</p>{_topic(s)}"
 		"<p>The calendar invite is attached.</p>",
 		s.doctype,
 		s.name,
 		attachments=ics,
 	)
-	names = ", ".join(p.member_name for p in s.panel_members)
-	for p in s.panel_members:
-		U.send(
-			p.email,
-			f"{prefix}Panel: {s.interview_round} – {app.full_name} – {app.job_title}",
-			f"<p>Dear {escape_html(p.member_name)},</p>"
-			f"<p>You are on the panel ({escape_html(names)}) for the <b>{s.interview_round}</b> of "
-			f"<b>{escape_html(app.full_name)}</b> for {escape_html(app.job_title)} ({escape_html(app.campus)}).</p>"
-			f"<p><b>When:</b> {_when(s)}<br><b>Where:</b> {_where(s)}</p>{topic}"
-			+ (f"<p>{escape_html(s.message_to_panel)}</p>" if s.message_to_panel else "")
-			+ _panel_documents(s, app)
-			+ "<p>After the interview please submit your feedback (each member separately, or one member for the panel "
-			"after the debrief — tick “final” on the consolidated one). Feedback cannot be changed once submitted.</p>"
-			+ U.button(s.feedback_link, "Submit feedback"),
-			s.doctype,
-			s.name,
-			attachments=ics,
-		)
+	if outlook:
+		return
+	for i, p in enumerate(s.panel_members):
+		subject, body = _panel_mail(s, app, prefix, member=p)
+		# CC only on the first member's email, so each CC gets one copy.
+		U.send(p.email, subject, body, s.doctype, s.name, attachments=ics, cc=_cc(s) if i == 0 else None)
+
+
+# ---- Outlook event of the panel (Microsoft Graph), same as the other units
+def _outlook_on(s):
+	"""Graph sends its own invites, so it must stay off where email is muted
+	(local sites). Without an organizer the panel gets emails with an .ics."""
+	return bool((s.get("organizer_email") or "").strip()) and not cint(frappe.conf.mute_emails)
+
+
+def _event_url(s, event_id=None):
+	from ms_calendar.api.ms_finance import GRAPH
+
+	url = f"{GRAPH}/users/{s.organizer_email.strip()}/events"
+	return f"{url}/{event_id}" if event_id else url
+
+
+def _event_attendees(s, app):
+	"""Panel required, CC optional, room as resource. The candidate is never
+	added: the event carries the feedback link. "Only send to" in University
+	Settings replaces everyone and books no room."""
+	only = (U.settings().get("only_send_to") or "").strip()
+	if only:
+		people = [(only, "required")]
+	else:
+		people = [((p.email or "").strip(), "required") for p in s.panel_members]
+		people += [(e, "optional") for e in _cc(s)]
+		if s.mode != "Online (MS Teams)" and s.get("room_email"):
+			people.append((s.get("room_email").strip(), "resource"))
+	seen, out = {(app.email or "").strip().lower()} if not only else set(), []
+	for email, kind in people:
+		if email and email.lower() not in seen:
+			seen.add(email.lower())
+			out.append({"emailAddress": {"address": email}, "type": kind})
+	return out
+
+
+def _event_slot(s):
+	start, end = _slot(s)
+	place = ""
+	if s.mode != "Online (MS Teams)":
+		place = s.get("meeting_room") or ((s.venue or "").strip().splitlines() or [""])[0]
+	return {
+		"start": {"dateTime": start.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "Asia/Kolkata"},
+		"end": {"dateTime": end.strftime("%Y-%m-%dT%H:%M:%S"), "timeZone": "Asia/Kolkata"},
+		"location": {"displayName": place},
+		"showAs": "busy",
+	}
+
+
+def _graph_call(method, url, headers, payload, title):
+	res = requests.request(method, url, headers=headers, json=payload, timeout=30)
+	if res.status_code not in (200, 201):
+		frappe.log_error(title=title, message=res.text[:2000])
+		frappe.throw(_("Outlook did not accept the invite ({0}). Please try again.").format(res.status_code))
+	return res.json()
+
+
+def _sync_event(s, prefix=""):
+	"""Creates the panel's Outlook event, or moves the existing one, and keeps
+	its id and Teams details on the schedule."""
+	from ms_calendar.api.ms_health import _attach_files_to_event, _graph_headers, _health_teams_info
+
+	app = frappe.get_doc(U.APP, s.application)
+	headers, organizer = _graph_headers(), s.organizer_email.strip()
+	new = not s.get("event_id")
+	online = s.mode != "In-Person"
+	teams = tuple(s.get(f) or "" for f in ("teams_join_url", "teams_meeting_id", "teams_passcode"))
+	# A link the recruiter typed is used as it is; otherwise Outlook makes one.
+	make_teams = online and not s.meeting_link
+	teams_on = {"isOnlineMeeting": True, "onlineMeetingProvider": "teamsForBusiness"} if make_teams else {}
+
+	event_id, event = s.get("event_id"), None
+	if new:
+		draft = {
+			"subject": f"{s.interview_round} – {app.full_name}",
+			"body": {"contentType": "HTML", "content": "<p>Interview scheduled.</p>"},
+			**_event_slot(s),
+			**teams_on,
+		}
+		event = _graph_call("POST", _event_url(s), headers, draft, "UNIVERSITY_INTERVIEW_CREATE")
+		event_id = event["id"]
+	elif make_teams:
+		event = _graph_call("PATCH", _event_url(s, event_id), headers, teams_on, "UNIVERSITY_INTERVIEW_TEAMS")
+
+	try:
+		if make_teams:
+			teams = _health_teams_info(organizer, event_id, headers, event_json=event)
+			s.meeting_link = teams[0]
+		elif not online or s.meeting_link != teams[0]:
+			teams = ("", "", "")
+		# Files go on before the attendees: Outlook sends the invite when they are set.
+		files = [app.cv, app.cover_letter, app.why_join_note, app.teaching_research_statement]
+		_attach_files_to_event(headers, organizer, event_id, None, [f for f in files if f], new_event=new)
+		subject, body = _panel_mail(s, app, prefix, teams=teams)
+		payload = {
+			**_event_slot(s),
+			"subject": subject,
+			"attendees": _event_attendees(s, app),
+			"body": {"contentType": "HTML", "content": body},
+		}
+		_graph_call("PATCH", _event_url(s, event_id), headers, payload, "UNIVERSITY_INTERVIEW_INVITE")
+	except Exception:
+		if new:  # nobody was invited yet: leave no half-made event behind
+			requests.delete(_event_url(s, event_id), headers=headers, timeout=30)
+		raise
+	values = {
+		"event_id": event_id,
+		"scheduled_on": now_datetime(),
+		"meeting_link": s.meeting_link,
+		"teams_join_url": teams[0],
+		"teams_meeting_id": teams[1],
+		"teams_passcode": teams[2],
+	}
+	s.db_set({k: v for k, v in values.items() if s.meta.has_field(k)})
 
 
 def _for_write(doctype, name):
@@ -347,8 +492,13 @@ def send_invites(name):
 	s = _for_write(U.SCHEDULE, name)
 	if s.status != "Draft":
 		frappe.throw(_("Invites were already sent. Use Reschedule to change the slot."))
+	if not [p for p in s.panel_members if p.email]:
+		frappe.throw(_("Please add at least one interviewer."))
 	s.status = "Scheduled"
 	s.save()
+	# event_id must be stored, or a later change or cancel could not reach the event.
+	if _outlook_on(s) and s.meta.has_field("event_id"):
+		_sync_event(s)
 	_send_invites(s)
 	return s.status
 
@@ -366,6 +516,8 @@ def reschedule(name, interview_date, from_time, to_time, meeting_link=None, venu
 	s.invite_sequence = cint(s.invite_sequence) + 1
 	s.status = "Rescheduled"
 	s.save()
+	if s.get("event_id") and _outlook_on(s):
+		_sync_event(s, prefix="Rescheduled: ")
 	_send_invites(s, prefix="Rescheduled: ")
 	return s.status
 
@@ -380,7 +532,15 @@ def cancel_interview(name, reason):
 	s.cancel_reason = reason
 	s.save()
 	app = frappe.get_doc(U.APP, s.application)
-	everyone = [app.email] + [p.email for p in s.panel_members]
+	everyone = [app.email]
+	if s.get("event_id") and _outlook_on(s):
+		# Outlook tells the panel and frees the room.
+		from ms_calendar.api.ms_health import _cancel_graph_event, _graph_headers
+
+		_cancel_graph_event(_graph_headers(), s.organizer_email.strip(), s.event_id, reason)
+		s.db_set("event_id", None)
+	else:
+		everyone += [p.email for p in s.panel_members] + _cc(s)
 	ics = [{"fname": "Cancelled.ics", "fcontent": _ics(s, "CANCEL", everyone)}]
 	for to in everyone:
 		U.send(
@@ -398,6 +558,8 @@ def cancel_interview(name, reason):
 def remind_panel(name):
 	"""Feedback reminder to panel members who have not submitted yet."""
 	s = _for_write(U.SCHEDULE, name)
+	if s.status in ("Cancelled", "Completed"):
+		frappe.throw(_("This interview is already {0}.").format(s.status))
 	done = {
 		(r.panel_member_email or "").lower()
 		for r in frappe.get_all(U.FEEDBACK, filters={"interview_schedule": s.name}, fields=["panel_member_email"])
@@ -469,6 +631,12 @@ def fitment_validate(doc, method=None):
 		frappe.throw(_("More than 12 years' experience: please fill the parity details."))
 
 
+def _require_setting_email(fieldname):
+	"""Stop before the status changes when nobody would get the email."""
+	if not (U.setting_email(fieldname) or U.settings().get("only_send_to")):
+		frappe.throw(_("Please fill {0} in University Settings first.").format(fieldname))
+
+
 @frappe.whitelist()
 def send_to_cb(name):
 	"""Fitment email to C&B with the documents (process doc annexure 5)."""
@@ -481,6 +649,7 @@ def send_to_cb(name):
 		frappe.throw(_("Please complete the reference check (or mark it “After unsigned offer”)."))
 	if f.parity_required and not f.parity_details:
 		frappe.throw(_("More than 12 years' experience: please fill the parity details."))
+	_require_setting_email("cb_email")
 	app = frappe.get_doc(U.APP, f.application)
 	missing = [df.label for df in f.meta.fields if df.fieldname.startswith("chk_") and not f.get(df.fieldname)]
 	f.offer_status = "Fitment Sent to C&B"
@@ -547,6 +716,7 @@ def mark_offer_accepted(name):
 	f = _for_write(U.FITMENT, name)
 	if f.offer_status != "Offer Released":
 		frappe.throw(_("The offer is not released yet."))
+	_require_setting_email("onboarding_email")
 	f.offer_status = "Offer Accepted"
 	f.offer_accepted_on = nowdate()
 	f.save()
