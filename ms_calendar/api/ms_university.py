@@ -17,6 +17,7 @@ email can reach anyone else.
 
 import frappe
 from frappe import _
+from frappe.core.doctype.file.utils import attach_files_to_document
 from frappe.utils import (
 	add_days,
 	add_months,
@@ -288,6 +289,10 @@ def check_duplicates(app):
 
 
 def on_application_insert(app, method=None):
+	# Attach the applicant's uploads (CV etc.) first: access_key() below uses db_set,
+	# after which Frappe no longer sees the Attach values as changed and skips them,
+	# so recruiters could not open the files. Same fix as ms_enablers.
+	attach_files_to_document(app, "after_insert")
 	job = frappe.get_doc(JOB, app.job_opening)
 	access_key(app)
 	docs = "".join(f"<li>{escape_html(d)}</li>" for d in required_documents(job))
@@ -718,6 +723,8 @@ def send_back_jd(job, comments):
 @frappe.whitelist()
 def close_jd(job, reason="Position filled"):
 	job = _jd(job)
+	if job.jd_status == JD_CLOSED:
+		frappe.throw(_("This position is already closed."))
 	job.jd_status = JD_CLOSED
 	job.closed_reason = reason
 	_jd_save(job)
@@ -754,6 +761,9 @@ def job_opening_permission(doc, ptype=None, user=None):
 # ---------------------------------------------------------------- scheduler
 def daily():
 	"""Regret emails that are due, and JDs past their deadline."""
+	if not frappe.db.table_exists(APP):
+		# University is not set up on this site yet.
+		return
 	for name in frappe.get_all(
 		APP,
 		filters={"application_status": STATUS_REJECTED, "regret_due_on": ["<=", nowdate()], "regret_email_sent_on": ["is", "not set"]},
@@ -766,12 +776,16 @@ def daily():
 			frappe.db.rollback()
 			frappe.log_error(title="UNIVERSITY_REGRET_EMAIL", message=frappe.get_traceback())
 	for name in frappe.get_all(JOB, filters={"unit": UNIT, "jd_status": JD_POSTED, "closes_on": ["<", nowdate()]}, pluck="name"):
-		job = frappe.get_doc(JOB, name)
-		job.jd_status = JD_CLOSED
-		job.flags.jd_transition = True
-		job.closed_reason = "Deadline passed"
-		job.save(ignore_permissions=True)
-		frappe.db.commit()
+		try:
+			job = frappe.get_doc(JOB, name)
+			job.jd_status = JD_CLOSED
+			job.flags.jd_transition = True
+			job.closed_reason = "Deadline passed"
+			job.save(ignore_permissions=True)
+			frappe.db.commit()
+		except Exception:
+			frappe.db.rollback()
+			frappe.log_error(title="UNIVERSITY_JD_DEADLINE", message=frappe.get_traceback())
 
 
 # ---------------------------------------------------------------- guest helpers (web forms)
