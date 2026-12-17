@@ -80,11 +80,14 @@ OFFER_ACCEPTED = "Offer Accepted"
 ONBOARDING = "Handed to Onboarding"
 OFFER_STAGES = (OFFER_DOCS, OFFER_FITMENT, OFFER_RELEASED, OFFER_ACCEPTED, ONBOARDING)
 ALL_STAGES = REVIEW_STAGES + INTERVIEW_STAGES + OFFER_STAGES
+# Per-round outcomes set by hand on Application status: "<Round> - Selected" / "<Round> - Rejected".
+ROUND_SELECTED = tuple(f"{s} - Selected" for s in REVIEW_STAGES + INTERVIEW_STAGES)
+ROUND_REJECTED = tuple(f"{s} - Rejected" for s in REVIEW_STAGES + INTERVIEW_STAGES)
 
 
 def in_process(status):
 	"""Application status is now the round the candidate is in ("In Process" only on older rows)."""
-	return status == STATUS_IN_PROCESS or status in ALL_STAGES
+	return status == STATUS_IN_PROCESS or status in ALL_STAGES or status in ROUND_SELECTED
 
 STATUS_IN_PROCESS = "In Process"
 STATUS_ON_HOLD = "On Hold"
@@ -93,7 +96,8 @@ STATUS_SELECTED = "Selected"
 STATUS_OFFER_ACCEPTED = "Offer Accepted"
 STATUS_OFFER_DECLINED = "Offer Declined"
 STATUS_JOINED = "Joined"
-CLOSED_STATUSES = (STATUS_REJECTED, STATUS_OFFER_DECLINED, STATUS_JOINED, "Withdrawn")
+CLOSED_STATUSES = (STATUS_REJECTED, STATUS_OFFER_DECLINED, STATUS_JOINED, "Withdrawn") + ROUND_REJECTED
+REJECTED_STATUSES = (STATUS_REJECTED,) + ROUND_REJECTED
 
 SENIOR_TEACHING = ("Professor",)  # always meet the Head of University
 SENIOR_NON_TEACHING = ("Manager", "Director")  # meet Head of University + CPO
@@ -278,7 +282,7 @@ def check_duplicates(app):
 				f"{row.name}: {row.job_title} ({row.campus}) on {getdate(row.creation)} — {row.application_status}"
 				f" at {row.current_stage}. Feedback: {row.last_decision_remarks or '-'}"
 			)
-		if within and row.application_status == STATUS_REJECTED:
+		if within and row.application_status in REJECTED_STATUSES:
 			cooling = True
 		if app.get("is_ra_position") and getdate(row.creation) >= getdate(add_years(nowdate(), -ra_years)):
 			cooling = True
@@ -858,7 +862,7 @@ def daily():
 		return
 	for name in frappe.get_all(
 		APP,
-		filters={"application_status": STATUS_REJECTED, "regret_due_on": ["<=", nowdate()], "regret_email_sent_on": ["is", "not set"]},
+		filters={"application_status": ["in", REJECTED_STATUSES], "regret_due_on": ["<=", nowdate()], "regret_email_sent_on": ["is", "not set"]},
 		pluck="name",
 	):
 		try:
