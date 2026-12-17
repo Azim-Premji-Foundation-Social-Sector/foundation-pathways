@@ -827,7 +827,7 @@ def open_jobs():
 	return frappe.get_all(
 		JOB,
 		filters={"unit": UNIT, "jd_status": JD_POSTED},
-		fields=["name", "job_title", "campus", "track", "university_school", "non_teaching_category", "closes_on"],
+		fields=["name", "job_title", "campus", "level", "track", "university_school", "non_teaching_category", "closes_on"],
 		order_by="job_title",
 	)
 
