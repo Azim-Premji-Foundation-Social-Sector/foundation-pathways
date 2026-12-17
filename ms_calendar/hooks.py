@@ -644,6 +644,7 @@ doc_events = {
     "University Registration Form": {
         "before_insert": "ms_calendar.api.ms_university_events.application_before_insert",
         "validate": "ms_calendar.api.ms_university_events.application_validate",
+        "on_update": "ms_calendar.api.ms_university_events.application_on_update",
         "after_insert": "ms_calendar.api.ms_university.on_application_insert",
     },
     "University Interview Schedule": {

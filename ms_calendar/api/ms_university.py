@@ -81,6 +81,11 @@ ONBOARDING = "Handed to Onboarding"
 OFFER_STAGES = (OFFER_DOCS, OFFER_FITMENT, OFFER_RELEASED, OFFER_ACCEPTED, ONBOARDING)
 ALL_STAGES = REVIEW_STAGES + INTERVIEW_STAGES + OFFER_STAGES
 
+
+def in_process(status):
+	"""Application status is now the round the candidate is in ("In Process" only on older rows)."""
+	return status == STATUS_IN_PROCESS or status in ALL_STAGES
+
 STATUS_IN_PROCESS = "In Process"
 STATUS_ON_HOLD = "On Hold"
 STATUS_REJECTED = "Rejected"
@@ -266,7 +271,7 @@ def check_duplicates(app):
 	ra_years = cint(s.get("cooling_off_ra_years")) or 2
 	for row in earlier:
 		within = getdate(row.creation) >= getdate(add_months(nowdate(), -reapply_months))
-		if row.application_status in (STATUS_IN_PROCESS, STATUS_ON_HOLD):
+		if in_process(row.application_status) or row.application_status == STATUS_ON_HOLD:
 			notes.append(f"{row.name}: also applied for {row.job_title} ({row.campus}) — still {row.application_status} at {row.current_stage}.")
 		else:
 			notes.append(
@@ -395,16 +400,16 @@ def decide(application, decision, remarks="", target_job=None, send_regret_now=0
 
 def apply_decision(app, decision, remarks="", target_job=None, send_regret_now=0, spoke_to_candidate=0, regret_type="General"):
 	_assert_open(app)
+	app.flags.in_decision = True
 	stage = app.current_stage
 	job = frappe.get_doc(JOB, app.job_opening)
 	if decision == "Shortlist":
-		if app.application_status == STATUS_ON_HOLD:
-			app.application_status = STATUS_IN_PROCESS
 		new_stage = next_stage(app)
 		if not new_stage or stage in OFFER_STAGES:
 			frappe.throw(_("Use the Fitment to move the offer stages."))
 		log(app, stage, "Shortlisted", remarks)
 		app.current_stage = new_stage
+		app.application_status = new_stage
 		app.save()
 		on_stage_entered(app, job, new_stage)
 		notify_after_discussion(app, job, stage)
@@ -437,7 +442,7 @@ def apply_decision(app, decision, remarks="", target_job=None, send_regret_now=0
 		app.save()
 	elif decision == "Resume":
 		log(app, stage, "Resumed", remarks)
-		app.application_status = STATUS_IN_PROCESS
+		app.application_status = stage
 		app.save()
 	elif decision == "Transfer":
 		transfer(app, target_job, remarks)
@@ -454,7 +459,7 @@ def transfer(app, target_job, remarks=""):
 	log(app, app.current_stage, f"Transferred to {target_job}", remarks)
 	app.job_opening = target_job
 	app.transferred_from = old
-	app.application_status = STATUS_IN_PROCESS
+	app.application_status = FUNCTIONAL_REVIEW
 	# HR review was done already — the new job's functional review looks at it.
 	app.current_stage = FUNCTIONAL_REVIEW
 	app.save()
@@ -665,10 +670,13 @@ def send_regret(app):
 # ---------------------------------------------------------------- offer stages (from the Fitment)
 def set_offer_stage(app_name, stage, status=None, remarks=""):
 	app = frappe.get_doc(APP, app_name)
+	app.flags.in_decision = True
 	log(app, app.current_stage, f"→ {stage}", remarks)
 	app.current_stage = stage
 	if status:
 		app.application_status = status
+	elif in_process(app.application_status):
+		app.application_status = stage
 	app.save(ignore_permissions=True)
 	return app
 
