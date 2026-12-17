@@ -79,7 +79,7 @@ def _status_moved(doc):
 			U.log(doc, doc.current_stage, f"Status changed: {old} → {new}")
 			doc.current_stage = new
 			doc.flags.stage_entered = new
-	elif new == U.STATUS_REJECTED:
+	elif new in U.REJECTED_STATUSES:
 		U.log(doc, doc.current_stage, "Rejected (status changed)")
 		doc.regret_type = doc.regret_type or "General"
 		doc.regret_due_on = add_days(nowdate(), cint(U.settings().get("regret_delay_days")))
