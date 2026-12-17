@@ -474,6 +474,7 @@ doc_events = {
             "ms_calendar.api.resume_rename.on_phil_registration",
             "ms_calendar.api.applicant_master_sync.sync_phil_registration_to_applicant_master",
             "ms_calendar.api.talent_pool.on_status_change",
+            "ms_calendar.api.feedback_merge.copy_feedback_to_document_collection",
         ],
     },
     # NOTE: this site's live doctype is "Field Registration Form" (no "1") —
@@ -640,7 +641,7 @@ doc_events = {
     "Job Opening": {"validate": "ms_calendar.api.ms_university.validate_job_opening"},
     # University DocTypes are custom DocTypes (editable on the site), so their
     # document logic lives in ms_calendar.api.ms_university_events.
-    "University Application": {
+    "University Registration Form": {
         "before_insert": "ms_calendar.api.ms_university_events.application_before_insert",
         "validate": "ms_calendar.api.ms_university_events.application_validate",
         "after_insert": "ms_calendar.api.ms_university.on_application_insert",

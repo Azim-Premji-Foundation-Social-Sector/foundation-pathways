@@ -41,7 +41,7 @@ def _needs_key():
 	return not {U.RECRUITER_ROLE, "System Manager"} & set(frappe.get_roles())
 
 
-# ---------------------------------------------------------------- University Application
+# ---------------------------------------------------------------- University Registration Form
 def application_before_insert(doc, method=None):
 	job_status = frappe.db.get_value(U.JOB, doc.job_opening, "jd_status")
 	if job_status != U.JD_POSTED and not doc.flags.ignore_job_status:
@@ -163,6 +163,56 @@ def document_collection_validate(doc, method=None):
 
 
 def document_collection_after_insert(doc, method=None):
+	"""Route by upload type: offer documents, recommendation letters or the panel presentation."""
+	if doc.get("upload_type") == "Recommendation Letters":
+		return _recommendation_uploaded(doc)
+	if doc.get("upload_type") == "Presentation":
+		return _presentation_uploaded(doc)
+	_offer_documents_uploaded(doc)
+
+
+def _recommendation_uploaded(doc):
+	"""Keep the letters on the application (they feed the fitment check) and tell the recruiter."""
+	app = frappe.get_doc(U.APP, doc.application)
+	for field in ("recommendation_letter_1", "recommendation_letter_2"):
+		if doc.get(field) and not app.get(field):
+			frappe.db.set_value(U.APP, app.name, field, doc.get(field), update_modified=False)
+	U.send(
+		U.recruiter_email(app),
+		f"Recommendation letters received – {app.full_name} ({app.job_title}), {_campus_label(app)}",
+		f"<p>{escape_html(app.full_name)} submitted recommendation letters.</p>"
+		+ U.button(get_url_to_form(U.APP, app.name), "Open application"),
+		doc.doctype,
+		doc.name,
+	)
+
+
+def _presentation_uploaded(doc):
+	"""Mail the presentation to the panel of the candidate's Panel Presentation round."""
+	app = frappe.get_doc(U.APP, doc.application)
+	schedule = frappe.get_all(
+		U.SCHEDULE,
+		filters={"application": app.name, "interview_round": U.PANEL, "status": ["!=", "Cancelled"]},
+		order_by="creation desc",
+		limit=1,
+		pluck="name",
+	)
+	panel = []
+	if schedule:
+		panel = [p.email for p in frappe.get_doc(U.SCHEDULE, schedule[0]).panel_members if p.email]
+	file_url = doc.get("presentation")
+	link = f'<p><a href="{escape_html(get_url(file_url))}">Open the presentation</a></p>' if file_url else ""
+	U.send(
+		panel or U.recruiter_email(app),
+		f"Presentation Document – {app.full_name} ({app.job_title}), {_campus_label(app)}",
+		f"<p>Hi All,</p><p>{escape_html(app.full_name)} has uploaded the presentation for the panel presentation.</p>" + link,
+		doc.doctype,
+		doc.name,
+		cc=[U.recruiter_email(app)] if panel else None,
+	)
+
+
+def _offer_documents_uploaded(doc):
 	"""Tick the Fitment checklist and tell the recruiter."""
 	fitment_name = frappe.db.get_value(U.APP, doc.application, "fitment")
 	if fitment_name:
@@ -318,27 +368,52 @@ def _topic(s):
 	return f"<p><b>Topic / material:</b> {escape_html(s.topic)}</p>" if s.topic else ""
 
 
+def _campus_label(app):
+	return f"{app.campus} Campus" if app.get("campus") else ""
+
+
 def _panel_mail(s, app, prefix="", member=None, teams=("", "", "")):
 	"""(subject, body) of the panel's invite: one member's email, or the whole
-	panel's Outlook event when no member is given."""
-	names = ", ".join(p.member_name for p in s.panel_members if p.member_name)
+	panel's Outlook event when no member is given. Format of "Panel email format"."""
+	campus = _campus_label(app)
 	where = _where(s)
 	if teams[0]:
 		from ms_calendar.api.ms_health import _health_meeting_html
 
 		where = _where(frappe._dict(s.as_dict(), meeting_link=None)) + _health_meeting_html(*teams)
+	in_person = s.mode == "In-Person"
+	where_label = "Discussion Venue" if in_person else "Meeting link" if s.mode != "Hybrid" else "Discussion Venue / meeting link"
 	body = (
-		f"<p>Dear {escape_html(member.member_name if member else 'panel members')},</p>"
-		f"<p>You are on the panel ({escape_html(names)}) for the <b>{s.interview_round}</b> of "
-		f"<b>{escape_html(app.full_name)}</b> for {escape_html(app.job_title)} ({escape_html(app.campus)}).</p>"
-		f"<p><b>When:</b> {_when(s)}<br><b>Where:</b> {where}</p>{_topic(s)}"
-		+ (f"<p>{escape_html(s.message_to_panel)}</p>" if s.message_to_panel else "")
+		"<p>Hi All,</p>"
+		f"<p>Request you to block your calendar for the <b>{escape_html(s.interview_round)}</b> of "
+		f"<b>{escape_html(app.full_name)}</b>. We are exploring the profile for "
+		f"{escape_html(app.job_title)}, {escape_html(campus)}.</p>"
+		f"<p><b>When:</b> {_when(s)}<br><b>{where_label}:</b> {where}</p>{_topic(s)}"
+		"<p>Please find attached the papers of the candidate.</p>"
 		+ _panel_documents(s, app)
-		+ "<p>After the interview please submit your feedback (each member separately, or one member for the panel "
+		+ (f"<p><b>Remarks:</b> {escape_html(s.message_to_panel)}</p>" if s.message_to_panel else "")
+		+ "<p>After the discussion please submit your feedback (each member separately, or one member for the panel "
 		"after the debrief — tick “final” on the consolidated one). Feedback cannot be changed once submitted.</p>"
 		+ U.button(s.feedback_link, "Submit feedback")
 	)
-	return f"{prefix}Panel: {s.interview_round} – {app.full_name} – {app.job_title}", body
+	subject = f"{prefix}{s.interview_round} – {app.full_name} ({app.job_title}), {campus}"
+	return subject, body
+
+
+def _round_note(s):
+	"""Round-specific line of the candidate's scheduling email."""
+	r = s.interview_round
+	if r == "Exploratory Round":
+		return "<p>Two documents about the University and a write-up on the Foundation are shared with you for your reference.</p>"
+	if r == "Assignment Round":
+		return "<p>Kindly share your completed assignment by the date mentioned in the remarks.</p>"
+	if r == U.PANEL:
+		app = frappe.get_doc(U.APP, s.application)
+		url = U.public_url(U.PRESENTATION_ROUTE, app_id=app.name, key=U.access_key(app))
+		return "<p>Please upload your presentation document at least one day before the discussion.</p>" + U.button(
+			url, "Upload Presentation"
+		)
+	return ""
 
 
 def _send_invites(s, prefix="", method="REQUEST"):
@@ -349,12 +424,17 @@ def _send_invites(s, prefix="", method="REQUEST"):
 	ics = [{"fname": "Interview.ics", "fcontent": _ics(s, method, [app.email, *panel])}]
 	U.send(
 		app.email,
-		f"{prefix}Azim Premji University – {s.interview_round} ({app.job_title})",
-		f"<p>Dear {escape_html(app.full_name)},</p>"
-		f"<p>{'Your interview was rescheduled. ' if prefix else ''}We would like to invite you for the "
-		f"<b>{s.interview_round}</b> for <b>{escape_html(app.job_title)}</b>.</p>"
-		f"<p><b>When:</b> {_when(s)}<br><b>Where:</b> {_where(s)}</p>{_topic(s)}"
-		"<p>The calendar invite is attached.</p>",
+		f"{prefix}Azim Premji University – {s.interview_round} ({app.full_name})",
+		f"<p>Hi {escape_html(app.full_name)},</p>"
+		f"<p>{'Your discussion was rescheduled. ' if prefix else ''}We would like to invite you for the "
+		f"<b>{escape_html(s.interview_round)}</b> for <b>{escape_html(app.job_title)}</b>. Details:</p>"
+		f"<p><b>Date / Time:</b> {_when(s)}<br>"
+		f"<b>Discussion with:</b> {escape_html(', '.join(p.member_name for p in s.panel_members if p.member_name) or '-')}<br>"
+		f"<b>Mode:</b> {escape_html(s.mode)}<br><b>{'Venue' if s.mode == 'In-Person' else 'Link'}:</b> {_where(s)}</p>"
+		f"{_topic(s)}"
+		+ (f"<p><b>Remarks:</b> {escape_html(s.message_to_panel)}</p>" if s.message_to_panel else "")
+		+ _round_note(s)
+		+ "<p>The calendar invite is attached.</p>",
 		s.doctype,
 		s.name,
 		attachments=ics,

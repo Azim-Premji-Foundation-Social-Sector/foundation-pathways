@@ -5,7 +5,7 @@ Source: "Process Doc Part 1 – Teaching roles", "Process Document Part 2 –
 Non-teaching", "University – Structure", the Application Form, the
 Information Summary Sheet and the Consolidated feedback sheet (2026-12-06).
 
-Every stage of a candidate lives on "University Application":
+Every stage of a candidate lives on "University Registration Form":
     current_stage       the round the candidate is in now (flow depends on the job)
     application_status  In Process / On Hold / Rejected / Selected / Offer … / Joined
     stage_log           one row per decision (who, when, outcome, remarks)
@@ -31,7 +31,7 @@ from frappe.utils import (
 	nowdate,
 )
 
-APP = "University Application"
+APP = "University Registration Form"
 JOB = "Job Opening"  # University JDs are Job Openings with unit = UNIT
 UNIT = "Azim Premji University"
 SCHEDULE = "University Interview Schedule"
@@ -46,6 +46,8 @@ APPLICATION_ROUTE = "/university-application/new"
 FEEDBACK_ROUTE = "/university-interview-feedback/new"
 ISS_ROUTE = "/university-information-summary/new"
 UPLOAD_ROUTE = "/university-document-upload/new"
+RECOMMENDATION_ROUTE = "/university-recommendation-upload/new"
+PRESENTATION_ROUTE = "/university-presentation-upload/new"
 
 # ---------------------------------------------------------------- the flows
 HR_REVIEW = "HR CV Review"
@@ -62,9 +64,9 @@ INTERVIEW_STAGES = (
 	"Recruiter Round",
 	"Assignment Round",
 	PANEL,
-	"School Director Round",
-	"Functional Round",
-	"Demo Session",
+	"Associate Director Round",
+	"Function Leader Round",
+	"Demo Class / Workshop",
 	"Written Test",
 	"Director Round",
 	LEADER,
@@ -115,19 +117,19 @@ def flow_for(job):
 		stages.append(PANEL)
 		# Bhopal UG goes straight from the panel to the University Leader round.
 		if not (g("campus") == "Bhopal" and g("programme") == "UG"):
-			stages.append("School Director Round")
+			stages.append("Associate Director Round")
 		stages.append(LEADER)
 		if level in SENIOR_TEACHING or cint(g("extra_leadership_round")):
 			stages.append(HEAD_TEACHING)
 		return stages
 	if category == "Academic Resource Centre (ARC)":
-		return [HR_REVIEW, FUNCTIONAL_REVIEW, "Recruiter Round", "Exploratory Round", "Demo Session", LEADER]
+		return [HR_REVIEW, FUNCTIONAL_REVIEW, "Recruiter Round", "Exploratory Round", "Demo Class / Workshop", LEADER]
 	if category == "Bridge Programme":
 		return [HR_REVIEW, FUNCTIONAL_REVIEW, "Recruiter Round", "Written Test", "Exploratory Round", LEADER]
 	if category == "Academic Associate":
 		return [HR_REVIEW, FUNCTIONAL_REVIEW, "Exploratory Round", "Recruiter Round", "Director Round", LEADER]
 	# General Operations (Admissions, Outreach, Placement, Student Affairs, PO, Lab …)
-	stages = [HR_REVIEW, FUNCTIONAL_REVIEW, "Recruiter Round", "Exploratory Round", "Functional Round", LEADER]
+	stages = [HR_REVIEW, FUNCTIONAL_REVIEW, "Recruiter Round", "Exploratory Round", "Function Leader Round", LEADER]
 	if level in SENIOR_NON_TEACHING or cint(g("extra_leadership_round")):
 		stages.append(HEAD_NON_TEACHING)
 	return stages
@@ -160,7 +162,7 @@ def recruiter_must_call(flow, stage):
 	before the regret email (teaching: panel onwards; others: final rounds)."""
 	if PANEL in flow:
 		return flow.index(stage) >= flow.index(PANEL) if stage in flow else True
-	return stage in (LEADER, HEAD_TEACHING, HEAD_NON_TEACHING, "Functional Round", "Director Round", "Demo Session")
+	return stage in (LEADER, HEAD_TEACHING, HEAD_NON_TEACHING, "Function Leader Round", "Director Round", "Demo Class / Workshop")
 
 
 # ---------------------------------------------------------------- settings + email
@@ -298,7 +300,7 @@ def on_application_insert(app, method=None):
 	docs = "".join(f"<li>{escape_html(d)}</li>" for d in required_documents(job))
 	send(
 		app.email,
-		f"Azim Premji University – Application received ({app.name})",
+		f"Azim Premji University – Your Application ({app.full_name})",
 		f"<p>Dear {escape_html(app.full_name)},</p>"
 		f"<p>Thank you for applying for <b>{escape_html(job.job_title)}</b> ({escape_html(job.campus)} campus). "
 		f"Your application ID is <b>{app.name}</b>. Our team will review it and get back to you.</p>"
@@ -405,6 +407,7 @@ def apply_decision(app, decision, remarks="", target_job=None, send_regret_now=0
 		app.current_stage = new_stage
 		app.save()
 		on_stage_entered(app, job, new_stage)
+		notify_after_discussion(app, job, stage)
 	elif decision == "Reject":
 		flow = flow_for(job)
 		if recruiter_must_call(flow, stage) and not cint(spoke_to_candidate):
@@ -552,6 +555,86 @@ def start_offer(app, job):
 	)
 
 
+# Rounds after which a shortlisted candidate is asked for recommendation letters
+# (Teaching panel presentation, Academic Associate director round, ARC demo).
+def recommendation_round(job, stage):
+	if job.get("track") == "Teaching":
+		return stage == PANEL
+	category = job.get("non_teaching_category")
+	return (category == "Academic Associate" and stage == "Director Round") or (
+		category == "Academic Resource Centre (ARC)" and stage == "Demo Class / Workshop"
+	)
+
+
+def notify_after_discussion(app, job, stage):
+	"""Auto email to a candidate shortlisted after a discussion round: the
+	recommendation-letter request after the rounds above, otherwise the update
+	mail — except after the final round."""
+	if stage not in INTERVIEW_STAGES:
+		return
+	name = escape_html(app.full_name)
+	if recommendation_round(job, stage):
+		url = public_url(RECOMMENDATION_ROUTE, app_id=app.name, key=access_key(app))
+		send(
+			app.email,
+			f"Azim Premji University – Requesting for recommendation letters ({app.full_name})",
+			f"<p>Hi {name},</p><p>Thank you for taking the time to speak with us. We are happy to take your "
+			f"candidature for <b>{escape_html(job.job_title)}</b> forward.</p>"
+			"<p>As the next step, please share two recommendation letters from your referees "
+			"(a current or previous supervisor / academic mentor). Use the link below to submit them.</p>"
+			+ button(url, "Recommendation Letter Submission Link"),
+			APP,
+			app.name,
+		)
+	elif stage != LEADER and stage not in (HEAD_TEACHING, HEAD_NON_TEACHING):
+		send(
+			app.email,
+			f"Azim Premji University – Your Discussion ({app.full_name})",
+			f"<p>Hi {name},</p><p>Thank you for your time and the discussion with us for "
+			f"<b>{escape_html(job.job_title)}</b>. We are happy to inform you that you are shortlisted "
+			"for the next step. Our team will get in touch with you shortly with the details.</p>",
+			APP,
+			app.name,
+		)
+
+
+@frappe.whitelist()
+def send_hold_email(application):
+	"""Manual hold email (CV review to final round)."""
+	app = frappe.get_doc(APP, application)
+	app.check_permission("write")
+	send(
+		app.email,
+		f"Azim Premji University – Your Application ({app.full_name})",
+		f"<p>Hi {escape_html(app.full_name)},</p><p>Thank you for your interest in Azim Premji University. "
+		"Your application is currently on hold due to some internal considerations. We will get back to you "
+		"as soon as there is an update.</p>",
+		APP,
+		app.name,
+	)
+
+
+@frappe.whitelist()
+def send_closed_vacancy_regret(applications):
+	"""Manual bulk regret for a closed vacancy. `applications` = list or JSON list of names."""
+	names = frappe.parse_json(applications) if isinstance(applications, str) else applications
+	sent = 0
+	for name in names or []:
+		app = frappe.get_doc(APP, name)
+		app.check_permission("write")
+		send(
+			app.email,
+			f"Azim Premji University – Your Application ({app.full_name})",
+			f"<p>Hi {escape_html(app.full_name)},</p><p>Thank you for your interest in Azim Premji University. "
+			"We have closed the vacancy you applied for. We are glad to have your profile in our database "
+			"and will contact you if a suitable opportunity arises.</p>",
+			APP,
+			app.name,
+		)
+		sent += 1
+	return sent
+
+
 def send_regret(app):
 	if app.get("regret_email_sent_on"):
 		return
@@ -562,7 +645,8 @@ def send_regret(app):
 		)
 	else:
 		body = (
-			"<p>We will not be able to proceed with your candidature as we currently do not have relevant opportunities "
+			"<p>Unfortunately we will not be able to take your application forward at this point of time.</p>"
+			"<p>We do not currently have relevant opportunities "
 			"to engage you meaningfully.</p><p>If a future opportunity arises that matches your profile, we will be in "
 			"touch with you. We are pleased to keep your resume in our data bank for future reference.</p>"
 		)
