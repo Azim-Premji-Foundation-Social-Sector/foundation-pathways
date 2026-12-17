@@ -12,6 +12,7 @@ import frappe
 import requests
 from frappe import _
 from frappe.utils import (
+	add_days,
 	cint,
 	date_diff,
 	escape_html,
@@ -48,7 +49,7 @@ def application_before_insert(doc, method=None):
 		frappe.throw(_("This position is not open for applications."))
 	doc.email = (doc.email or "").strip().lower()
 	doc.current_stage = U.HR_REVIEW
-	doc.application_status = U.STATUS_IN_PROCESS
+	doc.application_status = U.HR_REVIEW
 	U.check_duplicates(doc)
 
 
@@ -61,6 +62,36 @@ def application_validate(doc, method=None):
 		frappe.throw(_("Graduation year should be a year, e.g. 2023."))
 	if not doc.declaration_date:
 		doc.declaration_date = getdate(nowdate())
+	_status_moved(doc)
+
+
+def _status_moved(doc):
+	"""Recruiter changed Application status by hand: pick the round / outcome up the same
+	way the Shortlist / Reject buttons do (those set doc.flags.in_decision and skip this)."""
+	if doc.is_new() or doc.flags.in_decision or not doc.has_value_changed("application_status"):
+		return
+	before = doc.get_doc_before_save()
+	old, new = before.application_status, doc.application_status
+	if old in U.CLOSED_STATUSES and "System Manager" not in frappe.get_roles():
+		frappe.throw(_("This application is closed ({0}).").format(old))
+	if new in U.ALL_STAGES:
+		if new != doc.current_stage:
+			U.log(doc, doc.current_stage, f"Status changed: {old} → {new}")
+			doc.current_stage = new
+			doc.flags.stage_entered = new
+	elif new == U.STATUS_REJECTED:
+		U.log(doc, doc.current_stage, "Rejected (status changed)")
+		doc.regret_type = doc.regret_type or "General"
+		doc.regret_due_on = add_days(nowdate(), cint(U.settings().get("regret_delay_days")))
+	else:
+		U.log(doc, doc.current_stage, f"Status changed: {old} → {new}")
+
+
+def application_on_update(doc, method=None):
+	stage = doc.flags.stage_entered
+	if stage:
+		doc.flags.stage_entered = None
+		U.on_stage_entered(doc, frappe.get_doc(U.JOB, doc.job_opening), stage)
 
 
 # ---------------------------------------------------------------- University Feedback
