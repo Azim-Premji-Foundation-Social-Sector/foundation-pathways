@@ -53,6 +53,7 @@ PRESENTATION_ROUTE = "/university-presentation-upload/new"
 HR_REVIEW = "HR CV Review"
 FUNCTIONAL_REVIEW = "Functional CV Review"
 PANEL = "Panel Presentation"
+GUIDELINE_SCHOOL = "SOD"  # the panel presentation round has guideline documents only for this school
 LEADER = "University Leader Round"
 HEAD_TEACHING = "Head of University Round"
 HEAD_NON_TEACHING = "Head of University / CPO Round"
@@ -87,8 +88,9 @@ ROUND_REJECTED = tuple(f"{s} - Rejected" for s in REVIEW_STAGES + INTERVIEW_STAG
 
 def in_process(status):
 	"""Application status is now the round the candidate is in ("In Process" only on older rows)."""
-	return status == STATUS_IN_PROCESS or status in ALL_STAGES or status in ROUND_SELECTED
+	return status in (STATUS_NEW, STATUS_IN_PROCESS) or status in ALL_STAGES or status in ROUND_SELECTED
 
+STATUS_NEW = "New Applicant"  # set on submit; recruiter moves it to HR CV Review
 STATUS_IN_PROCESS = "In Process"
 STATUS_ON_HOLD = "On Hold"
 STATUS_REJECTED = "Rejected"
@@ -119,15 +121,26 @@ def flow_for(job):
 	category = g("non_teaching_category")
 	level = g("level") or ""
 	if track == "Teaching":
-		stages = [HR_REVIEW, FUNCTIONAL_REVIEW, "Exploratory Round", "Recruiter Round"]
-		# SOE (some) and all URC positions: assignment before the panel.
-		if cint(g("assignment_required")) or g("university_school") == "URC":
-			stages.append("Assignment Round")
-		stages.append(PANEL)
-		# Bhopal UG goes straight from the panel to the University Leader round.
-		if not (g("campus") == "Bhopal" and g("programme") == "UG"):
-			stages.append("Associate Director Round")
-		stages.append(LEADER)
+		programme = g("programme")
+		assignment = cint(g("assignment_required")) or g("university_school") == "URC"
+		if programme == "UG":
+			# UG process: Exploratory > Associate Director > Recruiter call > Panel (job talk, demo class,
+			# research and teaching talk, UG faculty interactions) > Director > University Leader.
+			stages = [HR_REVIEW, FUNCTIONAL_REVIEW, "Exploratory Round", "Associate Director Round", "Recruiter Round"]
+			if assignment:
+				stages.append("Assignment Round")
+			stages += [PANEL, "Director Round", LEADER]
+		elif programme == "PG":
+			# PG process: Exploratory > Recruiter > Assignment (if required) > School Director > University Leader.
+			stages = [HR_REVIEW, FUNCTIONAL_REVIEW, "Exploratory Round", "Recruiter Round"]
+			if assignment:
+				stages.append("Assignment Round")
+			stages += ["Director Round", LEADER]
+		else:
+			stages = [HR_REVIEW, FUNCTIONAL_REVIEW, "Exploratory Round", "Recruiter Round"]
+			if assignment:
+				stages.append("Assignment Round")
+			stages += [PANEL, "Associate Director Round", LEADER]
 		if level in SENIOR_TEACHING or cint(g("extra_leadership_round")):
 			stages.append(HEAD_TEACHING)
 		return stages
@@ -193,7 +206,7 @@ def consolidated_feedback_url(application):
 	return get_url(f"/printview?doctype={APP}&name={application}&format=University Consolidated Feedback")
 
 
-def send(recipients, subject, message, reference_doctype=None, reference_name=None, attachments=None, cc=None):
+def send(recipients, subject, message, reference_doctype=None, reference_name=None, attachments=None, cc=None, sender=None):
 	"""The only way this module sends email. While "Only send to" is set in
 	University Settings every recipient (and cc) is replaced by that address."""
 	s = settings()
@@ -207,7 +220,7 @@ def send(recipients, subject, message, reference_doctype=None, reference_name=No
 	frappe.sendmail(
 		recipients=sorted(set(recipients)),
 		cc=sorted(set(cc) - set(recipients)),
-		sender=sender_email(),
+		sender=(sender or "").strip() or sender_email(),
 		subject=subject,
 		message=wrap(message),
 		reference_doctype=reference_doctype,
@@ -306,19 +319,13 @@ def on_application_insert(app, method=None):
 	attach_files_to_document(app, "after_insert")
 	job = frappe.get_doc(JOB, app.job_opening)
 	access_key(app)
-	docs = "".join(f"<li>{escape_html(d)}</li>" for d in required_documents(job))
 	send(
 		app.email,
 		f"Azim Premji University – Your Application ({app.full_name})",
 		f"<p>Dear {escape_html(app.full_name)},</p>"
-		f"<p>Thank you for applying for <b>{escape_html(job.job_title)}</b> ({escape_html(job.campus)} campus). "
-		f"Your application ID is <b>{app.name}</b>. Our team will review it and get back to you.</p>"
-		f"<p>For this position we need the following documents (please keep them ready):</p><ul>{docs}</ul>"
-		+ (
-			"<p>Recommendation letters should be emailed directly by your referees.</p>"
-			if job.track == "Teaching" or job.non_teaching_category in ("Academic Resource Centre (ARC)", "Academic Associate")
-			else ""
-		),
+		"<p>Thank you for your interest in Azim Premji University.</p>"
+		"<p>This is an acknowledgment that we have received your application.</p>"
+		"<p>We will get in touch with you if we have any clarification to seek or any other specific message for you.</p>",
 		APP,
 		app.name,
 	)
@@ -400,6 +407,24 @@ def decide(application, decision, remarks="", target_job=None, send_regret_now=0
 	app = frappe.get_doc(APP, application)
 	app.check_permission("write")
 	return apply_decision(app, decision, remarks, target_job, send_regret_now, spoke_to_candidate, regret_type)
+
+
+@frappe.whitelist()
+def set_status(application, status, remarks=""):
+	"""Decision > All Status: recruiter picks any Application status by hand (the field is read-only).
+	The status-change hook in ms_university_events picks up the round / outcome and writes the stage log."""
+	app = frappe.get_doc(APP, application)
+	app.check_permission("write")
+	options = [o for o in (frappe.get_meta(APP).get_field("application_status").options or "").split("\n") if o]
+	if status not in options:
+		frappe.throw(_("{0} is not a valid status.").format(status))
+	if status == app.application_status:
+		frappe.throw(_("The application is already {0}.").format(status))
+	if remarks:
+		app.last_decision_remarks = remarks
+	app.application_status = status
+	app.save()
+	return {"current_stage": app.current_stage, "application_status": app.application_status}
 
 
 def apply_decision(app, decision, remarks="", target_job=None, send_regret_now=0, spoke_to_candidate=0, regret_type="General"):
@@ -509,8 +534,9 @@ def on_stage_entered(app, job, stage):
 			APP,
 			app.name,
 		)
-		if needs_information_summary(job) and stage == information_summary_stage(job) and not app.information_summary:
-			request_information_summary(app, job)
+		if stage == DIRECTOR_ROUND:
+			request_offer_documents(app, job)
+		# The Information Summary Sheet is part of the application (Registration) form now: no later request.
 	elif stage == OFFER_DOCS:
 		start_offer(app, job)
 
@@ -530,12 +556,30 @@ def request_information_summary(app, job=None):
 	app.db_set("information_summary_requested_on", now_datetime(), update_modified=False)
 
 
-def start_offer(app, job):
-	"""Final round cleared: create the Fitment, ask the candidate for documents."""
-	app.db_set("application_status", STATUS_SELECTED)
-	fitment = frappe.get_doc({"doctype": FITMENT, "application": app.name})
-	fitment.insert(ignore_permissions=True)
-	app.db_set("fitment", fitment.name)
+OFFER_DOC_TICKS = {
+	"chk_payslips": ("payslip_1", "payslip_2", "payslip_3"),
+	"chk_last_offer_letter": ("offer_or_revision_letter",),
+	"chk_medical_fitness": ("medical_fitness_form",),
+	"chk_application_form": ("signed_application_form",),
+	"chk_photograph": ("photograph",),
+}
+DIRECTOR_ROUND = "Director Round"
+
+
+def tick_fitment(fitment, doc):
+	"""Tick the Fitment checklist for the offer documents in an upload."""
+	for field, sources in OFFER_DOC_TICKS.items():
+		if any(doc.get(f) for f in sources):
+			fitment.set(field, 1)
+	if fitment.offer_status == "Documents Requested":
+		fitment.offer_status = "Documents Received"
+
+
+def request_offer_documents(app, job):
+	"""Ask the candidate for the offer documents. Sent once: before the Director round,
+	or at the end of the process for flows without one."""
+	if app.get("offer_documents_requested_on"):
+		return
 	url = public_url(UPLOAD_ROUTE, app_id=app.name, key=access_key(app))
 	docs = (
 		"<li>Last three months' payslips</li><li>Last offer letter / compensation revision letter / contract letter (whichever is latest)</li>"
@@ -543,19 +587,36 @@ def start_offer(app, job):
 	)
 	send(
 		app.email,
-		f"Azim Premji University – Offer process: documents needed ({app.name})",
-		f"<p>Dear {escape_html(app.full_name)},</p><p>Congratulations — we are initiating the offer process for "
-		f"<b>{escape_html(job.job_title)}</b>. Please upload these documents:</p><ul>{docs}</ul>"
+		f"Azim Premji University – Documents needed ({app.name})",
+		f"<p>Dear {escape_html(app.full_name)},</p><p>As the next step for <b>{escape_html(job.job_title)}</b>, "
+		f"please upload these documents:</p><ul>{docs}</ul>"
 		+ button(url, "Upload documents"),
 		APP,
 		app.name,
 	)
+	app.db_set("offer_documents_requested_on", now_datetime(), update_modified=False)
+
+
+def start_offer(app, job):
+	"""Final round cleared: create the Fitment; ask for documents if not already asked before the Director round."""
+	app.db_set("application_status", STATUS_SELECTED)
+	fitment = frappe.get_doc({"doctype": FITMENT, "application": app.name})
+	fitment.insert(ignore_permissions=True)
+	app.db_set("fitment", fitment.name)
+	early = frappe.get_all(
+		"University Document Collection", filters={"application": app.name, "upload_type": "Offer Documents"}, pluck="name"
+	)
+	if early:
+		for n in early:
+			tick_fitment(fitment, frappe.get_doc("University Document Collection", n))
+		fitment.save(ignore_permissions=True)
+	request_offer_documents(app, job)
 	senior = cint(app.get("total_experience_years")) > 12
 	send(
 		recruiter_email(job),
 		f"Offer process started – {app.full_name} ({app.name})",
 		f"<p>{escape_html(app.full_name)} cleared all rounds. Fitment <b>{fitment.name}</b> was created "
-		"and the candidate was asked for the offer documents.</p>"
+		"and the offer documents " + ("are in" if early else "were requested from the candidate") + ".</p>"
 		"<p>Please ask the School Director / Function Head for the <b>Date of Joining</b> and <b>Supervisor</b>.</p>"
 		+ ("<p><b>More than 12 years' experience:</b> send the parity email to the People Function Lead first.</p>" if senior else "")
 		+ button(get_url_to_form(FITMENT, fitment.name), "Open fitment"),
@@ -568,7 +629,9 @@ def start_offer(app, job):
 # (Teaching panel presentation, Academic Associate director round, ARC demo).
 def recommendation_round(job, stage):
 	if job.get("track") == "Teaching":
-		return stage == PANEL
+		# PG has no panel round: letters are asked after the last round before the Leader round.
+		flow = flow_for(job)
+		return stage == (PANEL if PANEL in flow else flow[flow.index(LEADER) - 1])
 	category = job.get("non_teaching_category")
 	return (category == "Academic Associate" and stage == "Director Round") or (
 		category == "Academic Resource Centre (ARC)" and stage == "Demo Class / Workshop"
@@ -582,16 +645,26 @@ def notify_after_discussion(app, job, stage):
 	if stage not in INTERVIEW_STAGES:
 		return
 	name = escape_html(app.full_name)
+	intro = (
+		f"<p>Hi {name},</p><p>Greetings from Azim Premji University.</p>"
+		"<p>This email is to keep you informed that the last discussion went well, and we would like to take "
+		"your application forward for the next round of discussion.</p>"
+	)
+	outro = (
+		"<p>We will get in touch with you soon for the next steps.</p>"
+		"<p>Please do let us know in case you have any queries/clarifications.</p>"
+	)
 	if recommendation_round(job, stage):
 		url = public_url(RECOMMENDATION_ROUTE, app_id=app.name, key=access_key(app))
 		send(
 			app.email,
 			f"Azim Premji University – Requesting for recommendation letters ({app.full_name})",
-			f"<p>Hi {name},</p><p>Thank you for taking the time to speak with us. We are happy to take your "
-			f"candidature for <b>{escape_html(job.job_title)}</b> forward.</p>"
-			"<p>As the next step, please share two recommendation letters from your referees "
-			"(a current or previous supervisor / academic mentor). Use the link below to submit them.</p>"
-			+ button(url, "Recommendation Letter Submission Link"),
+			intro
+			+ "<p>As the next step in the process, we request you to share the below link with your professional "
+			"referees for the submission of two recommendation letters. The letters can be shared by your referee "
+			"directly through the below link.</p>"
+			+ button(url, "Recommendation Letter Submission Link")
+			+ outro,
 			APP,
 			app.name,
 		)
@@ -599,12 +672,26 @@ def notify_after_discussion(app, job, stage):
 		send(
 			app.email,
 			f"Azim Premji University – Your Discussion ({app.full_name})",
-			f"<p>Hi {name},</p><p>Thank you for your time and the discussion with us for "
-			f"<b>{escape_html(job.job_title)}</b>. We are happy to inform you that you are shortlisted "
-			"for the next step. Our team will get in touch with you shortly with the details.</p>",
+			intro + outro,
 			APP,
 			app.name,
 		)
+
+
+def _regret_subject(app):
+	return f"Azim Premji University – Your Application ({app.full_name})"
+
+
+def _closed_vacancy_body(app):
+	return (
+		f"<p>Hi {escape_html(app.full_name)},</p><p>Greetings from Azim Premji University.</p>"
+		"<p>Thank you for your interest in applying for a position with the University.</p>"
+		"<p>This is to inform you that we have closed the vacancy and hence would not be able to currently take "
+		"your application forward.</p>"
+		"<p>We have your profile in our database and if a future opportunity arises that matches your profile, "
+		"we will be in touch with you.</p>"
+		"<p>We would like to once again thank you for your time and wish you the very best.</p>"
+	)
 
 
 @frappe.whitelist()
@@ -614,10 +701,13 @@ def send_hold_email(application):
 	app.check_permission("write")
 	send(
 		app.email,
-		f"Azim Premji University – Your Application ({app.full_name})",
-		f"<p>Hi {escape_html(app.full_name)},</p><p>Thank you for your interest in Azim Premji University. "
-		"Your application is currently on hold due to some internal considerations. We will get back to you "
-		"as soon as there is an update.</p>",
+		_regret_subject(app),
+		f"<p>Hi {escape_html(app.full_name)},</p><p>Greetings from Azim Premji University.</p>"
+		"<p>We would like to inform you that your application is currently on hold due to some internal "
+		"considerations.</p>"
+		"<p>We will keep your application under consideration and get in touch with you, once there are any "
+		"further developments.</p>"
+		"<p>We would like to thank you for your patience and understanding.</p>",
 		APP,
 		app.name,
 	)
@@ -631,15 +721,7 @@ def send_closed_vacancy_regret(applications):
 	for name in names or []:
 		app = frappe.get_doc(APP, name)
 		app.check_permission("write")
-		send(
-			app.email,
-			f"Azim Premji University – Your Application ({app.full_name})",
-			f"<p>Hi {escape_html(app.full_name)},</p><p>Thank you for your interest in Azim Premji University. "
-			"We have closed the vacancy you applied for. We are glad to have your profile in our database "
-			"and will contact you if a suitable opportunity arises.</p>",
-			APP,
-			app.name,
-		)
+		send(app.email, _regret_subject(app), _closed_vacancy_body(app), APP, app.name)
 		sent += 1
 	return sent
 
@@ -648,26 +730,16 @@ def send_regret(app):
 	if app.get("regret_email_sent_on"):
 		return
 	if app.regret_type == "Polite":
-		body = (
-			"<p>We will not be able to proceed with your candidature at this time as the position is now closed. "
-			"We were glad to know you and would like to keep your profile for opportunities in the future.</p>"
-		)
+		body = _closed_vacancy_body(app)
 	else:
 		body = (
+			f"<p>Hi {escape_html(app.full_name)},</p>"
+			"<p>Thank you for your interest in Azim Premji University. We appreciate the time and effort you have "
+			"invested in exploring an opportunity with us.</p>"
 			"<p>Unfortunately we will not be able to take your application forward at this point of time.</p>"
-			"<p>We do not currently have relevant opportunities "
-			"to engage you meaningfully.</p><p>If a future opportunity arises that matches your profile, we will be in "
-			"touch with you. We are pleased to keep your resume in our data bank for future reference.</p>"
+			"<p>We would like to thank you for your time, and we wish you the very best!</p>"
 		)
-	send(
-		app.email,
-		f"Azim Premji University – Your Application ({app.full_name})",
-		f"<p>Hi {escape_html(app.full_name)},</p><p>Thank you for your interest in Azim Premji University. We appreciate "
-		"the time and effort you have invested in exploring an opportunity with us.</p>"
-		f"{body}<p>We would like to thank you for your time, and we wish you the very best!</p>",
-		APP,
-		app.name,
-	)
+	send(app.email, _regret_subject(app), body, APP, app.name)
 	app.db_set("regret_email_sent_on", now_datetime(), update_modified=False)
 
 
@@ -715,11 +787,8 @@ def _jd(job):
 
 
 def _jd_approvers(job):
-	chain = [(JD_PF, "pf_lead_email", "pf_lead")]
-	if job.track == "Teaching":
-		chain.append((JD_COMMS, "communications_email", "communications"))
-	chain.append((JD_RL, "recruitment_lead_email", "recruitment_lead"))
-	return chain
+	# Only the Recruitment Lead approves a JD (PF Lead and Communications steps removed).
+	return [(JD_RL, "recruitment_lead_email", "recruitment_lead")]
 
 
 def _jd_save(job):
@@ -928,6 +997,71 @@ def open_jobs():
 	)
 
 
+@frappe.whitelist(allow_guest=True)
+def jd_documents(job):
+	"""Documents the JD asks every applicant to attach (shown on the application form after the Information Summary fields)."""
+	if not frappe.db.exists(JOB, {"name": job, "unit": UNIT, "jd_status": JD_POSTED}):
+		return []
+	return frappe.get_all(
+		"University JD Document",
+		filters={"parent": job, "parenttype": JOB},
+		fields=["document_name", "mandatory"],
+		order_by="idx",
+	)
+
+
+@frappe.whitelist()
+def send_presentation_guidelines(application, academician=0, practitioner=0):
+	"""Recruiter triggers the panel presentation guideline document(s) for SOD: one per ticked box."""
+	app = frappe.get_doc(APP, application)
+	app.check_permission("write")
+	_assert_open(app)
+	if app.current_stage != PANEL or app.university_school != GUIDELINE_SCHOOL:
+		frappe.throw(_("Guidelines are sent at the Panel Presentation round for {0} only.").format(GUIDELINE_SCHOOL))
+	s = settings()
+	picks = []
+	if cint(academician):
+		picks.append(("Academicians", s.get("guideline_academician")))
+	if cint(practitioner):
+		picks.append(("Practitioners", s.get("guideline_practitioner")))
+	if not picks:
+		frappe.throw(_("Tick at least one guideline: For Academicians or For Practitioners."))
+	missing = [label for label, url in picks if not url]
+	if missing:
+		frappe.throw(_("Upload the guideline document for {0} in University Settings first.").format(", ".join(missing)))
+	job = frappe.get_doc(JOB, app.job_opening)
+	names = ", ".join(label for label, _u in picks)
+	send(
+		app.email,
+		f"Azim Premji University – Panel presentation guidelines ({app.name})",
+		f"<p>Dear {escape_html(app.full_name)},</p><p>For your panel presentation for <b>{escape_html(job.job_title)}</b>, "
+		f"please find attached the guidelines for {escape_html(names)}.</p>",
+		APP,
+		app.name,
+		attachments=[{"file_url": url} for _l, url in picks],
+		cc=[recruiter_email(app)],
+	)
+	app.db_set(
+		{
+			"guideline_academician": cint(academician),
+			"guideline_practitioner": cint(practitioner),
+			"guidelines_sent_on": now_datetime(),
+		},
+		update_modified=False,
+	)
+	app.add_comment("Info", f"Presentation guidelines sent ({names}) by {frappe.session.user}")
+	return names
+
+
+@frappe.whitelist(allow_guest=True)
+def jd_choices():
+	"""All posted JDs as 'Title – Campus (JD id)', for the feedback form's 'Suitable for another role' drop-down."""
+	return [
+		f"{j.job_title} – {j.campus or ''} ({j.name})"
+		for j in frappe.get_all(JOB, filters={"unit": UNIT, "jd_status": JD_POSTED}, fields=["name", "job_title", "campus"], order_by="job_title")
+	]
+
+
 # ---------------------------------------------------------------- setup (bench execute)
 def setup():
 	"""Role and settings defaults — idempotent. The email addresses are filled
@@ -956,7 +1090,8 @@ def get_flow(application):
 		"next": next_stage(app) if app.current_stage in flow else None,
 		"interview": app.current_stage in INTERVIEW_STAGES,
 		"must_call": recruiter_must_call(flow, app.current_stage) if app.current_stage in flow else False,
-		"needs_iss": needs_information_summary(frappe.get_cached_doc(JOB, app.job_opening)),
+		"needs_iss": False,  # collected on the Registration Form; the later sheet is no longer sent
+		"panel_guidelines": app.current_stage == PANEL and app.university_school == GUIDELINE_SCHOOL,
 	}
 
 
