@@ -104,7 +104,7 @@ def _build_feedback_pdf(applicant_id):
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def generate_feedback_pdf(applicant_id):
     if not applicant_id:
         return {"status": "error", "message": "Applicant ID required"}

@@ -506,7 +506,7 @@ _SOURCE_DOCTYPE_SYNC_FN = {
 }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def fetch_all_from_form(source_doctype):
     """Whitelisted entry point for the "Fetch All Data" button. Queues the
     actual work (run_backfill) on a background worker instead of running it

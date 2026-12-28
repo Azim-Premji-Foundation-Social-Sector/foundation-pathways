@@ -419,7 +419,7 @@ def _theme_geo_subline(theme, geo):
     return f" | {' / '.join(parts)}" if parts else ""
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_org_rooms_and_availability(interview_date, start_time, end_time):
     """
     Lists every bookable room in the org and whether each is free for the
@@ -1087,7 +1087,7 @@ def _phil_final_round_paths(schedule_name, application_id):
         return []
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_interview_event(
     start_datetime,
     end_datetime,
@@ -1361,7 +1361,7 @@ def create_interview_event(
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_interview_event(
     name,
     start_datetime,
@@ -1773,7 +1773,7 @@ def _remove_cancelled_event_in_background(ical_uid, attendee_emails):
     _remove_event_from_attendee_calendars(_graph_headers(), ical_uid, attendee_emails)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview_event(name):
     """
     Cancels an already-scheduled interview: cancels the Outlook event via
@@ -2106,7 +2106,7 @@ def _queue_organizer_mail(organizer, recipients, subject, html, attachments):
     )
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_interview_email_again(name, emails=None, include_candidate=0):
     """Re-sends the interview email to the ticked people only — see the
     Send Again note above. `emails` are panel addresses; anything not on

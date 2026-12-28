@@ -45,7 +45,7 @@ def format_date_with_suffix(dt):
     return dt.strftime(f"%d{suffix} %b %Y").lstrip('0')
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_interview_event(
     start_datetime,
     end_datetime,
