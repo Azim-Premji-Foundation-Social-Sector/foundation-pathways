@@ -2816,6 +2816,19 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		'Leader Round 1 Select',
 		'Leader Round 2 Select',
 	];
+	// Offer outcome rows, shown below the stages in the Conversion report only
+	// (Compare has its own Total Offers table). Each is a subset of the row above.
+	var CV_ROWS = CV_STAGES.concat(['Offer made', 'Offer accepted', 'Joined']);
+
+	// 0 = no offer, 1 = offer made, 2 = offer accepted, 3 = joined.
+	function cvOfferOf(r) {
+		var s = (r.application_status || '').trim().toLowerCase();
+		if (s === 'joined') return 3;
+		if (s === 'offer accepted' || s === 'not joined' || /^pre.?join/.test(s)) return 2;
+		if (s === 'offer' || s === 'offer sent' || s === 'offer declined') return 1;
+		return 0;
+	}
+
 	// Small second line under a stage name.
 	var CV_STAGE_HINT = { 4: 'Education Capacity · Subject · Technical & Functional Round' };
 
@@ -2957,6 +2970,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 					rec._q = ctQuarterOf(applied);
 					rec._state = cvStateOf(rec);
 					rec._stage = cvStageOf(rec);
+					var offer = cvOfferOf(rec);
+					rec._level = offer ? CV_STAGES.length - 1 + offer : rec._stage;
 					_cvAllRecs.push(rec);
 				});
 				populateCVDeptOptions();
@@ -2997,11 +3012,11 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		var counts = {};
 		groups.forEach(function (g) {
 			counts[g] = {};
-			periods.forEach(function (p) { counts[g][p] = CV_STAGES.map(function () { return 0; }); });
+			periods.forEach(function (p) { counts[g][p] = CV_ROWS.map(function () { return 0; }); });
 		});
 		_cvViewRecs.forEach(function (r) {
 			[r._state, CV_ALL].forEach(function (g) {
-				for (var i = 0; i <= r._stage; i++) {
+				for (var i = 0; i <= r._level; i++) {
 					counts[g][r._q][i]++;
 					counts[g].Total[i]++;
 				}
@@ -3024,7 +3039,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		thead += '</tr></thead>';
 
 		var tbody = '<tbody>';
-		CV_STAGES.forEach(function (stage, si) {
+		CV_ROWS.forEach(function (stage, si) {
 			tbody += '<tr><td class="cv-stage">' + stage
 				+ (CV_STAGE_HINT[si] ? '<div style="font-weight:400;font-size:10.5px;color:#666;">' + CV_STAGE_HINT[si] + '</div>' : '') + '</td>';
 			groups.forEach(function (g) {
@@ -3048,6 +3063,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'CV Shortlisted = CV shortlisted or later · Test Select = passed the written test · '
 			+ 'Functional Round Select = Education Capacity, Subject, Technical or Functional Round selected (Demo round counts as passed) · '
 			+ 'Leader Round 1 / 2 Select = selected in that Leader round. Calibration, Document Collection, Fitment, Offer and later count as every round passed.<br>'
+			+ 'Offer made = status Offer, Offer Sent, Offer Declined or later · Offer accepted = Offer Accepted, Pre-join or later · '
+			+ 'Joined = status Joined.<br>'
 			+ 'Only applications in the Field departments (and Grants) are counted. '
 			+ 'State columns are added automatically for every state found in the data (most applications first). '
 			+ CV_OTHER + ' = state blank or not recognisable. All State = sum of all columns.'
@@ -3065,13 +3082,13 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			var matched = _cvViewRecs.filter(function (r) {
 				if (g !== CV_ALL && r._state !== g) return false;
 				if (p !== 'Total' && r._q !== p) return false;
-				return r._stage >= si;
+				return r._level >= si;
 			});
 			if (!matched.length) { frappe.msgprint('No records found.'); return; }
-			showRecordsDialog(g + ' | ' + p + ' | ' + CV_STAGES[si], matched,
+			showRecordsDialog(g + ' | ' + p + ' | ' + CV_ROWS[si], matched,
 				['ID', 'Full Name', 'Status', 'Furthest Stage Passed', 'Role', 'State', 'Applied On'],
 				function (r) {
-					return [r.name, r.full_name_aadhaar, r.application_status, CV_STAGES[r._stage], r.role,
+					return [r.name, r.full_name_aadhaar, r.application_status, CV_ROWS[r._level], r.role,
 					getState(r), r._applied];
 				});
 		});
