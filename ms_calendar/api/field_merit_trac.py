@@ -71,7 +71,7 @@ def send_meritrac_scheduled_emails():
     frappe.db.commit()
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def test_send_all_emails(record_name):
     """
     TEST ONLY — sends all 3 emails immediately for a given
@@ -332,7 +332,7 @@ Azim Premji Foundation</p>
 # ============================================================
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def save_field_merittrac_tickets(
     tickets, start_datetime, end_datetime, applicant_ids=None, test_date=None
 ):
@@ -603,7 +603,7 @@ def get_merittrac_tickets(candidate_ids, start_utc, end_utc):
     return resp.json()
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def save_field_meritrac_test_urls(tickets, assessment_id, start_time, end_time):
     """
     Bulk-saves one "Field Meritrac Test URL" per MeritTrac ticket, for the
@@ -846,7 +846,7 @@ def _build_test_paper_pdf(result, test_subject, test_date):
     return get_pdf(html)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_result_to_evaluator(result_name):
     """Email the result's written answers (as a PDF) to the evaluator set on
     its Question Paper Master row. No-op if that row has no evaluator.

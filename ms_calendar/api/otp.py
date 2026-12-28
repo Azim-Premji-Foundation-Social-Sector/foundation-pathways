@@ -134,7 +134,7 @@ def _get_otp_sender(doctype, sub_unit=None):
     return sender, form_label
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def send_email_otp(email, doctype=None, sub_unit=None):
     email = (email or "").strip().lower()
     if not email or "@" not in email:

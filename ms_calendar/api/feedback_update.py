@@ -153,7 +153,7 @@ def _applicant_name(doc):
 
 
 # ── desk: send the link ─────────────────────────────────────────────────
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def request_feedback_update(doctype, name, email, message=None):
     """Field Interview Dashboard → "Update feedback": emails `email` (the
     interviewer) a link to their submission with one box to add to it.

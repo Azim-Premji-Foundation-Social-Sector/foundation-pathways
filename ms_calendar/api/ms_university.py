@@ -400,7 +400,7 @@ def next_stage(app):
 	return None
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def decide(application, decision, remarks="", target_job=None, send_regret_now=0, spoke_to_candidate=0, regret_type="General"):
 	"""Recruiter / panel decision on the current stage.
 	decision: Shortlist (next stage) | Reject | On Hold | Resume | Transfer (to target_job)."""
@@ -694,7 +694,7 @@ def _closed_vacancy_body(app):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_hold_email(application):
 	"""Manual hold email (CV review to final round)."""
 	app = frappe.get_doc(APP, application)
@@ -713,7 +713,7 @@ def send_hold_email(application):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_closed_vacancy_regret(applications):
 	"""Manual bulk regret for a closed vacancy. `applications` = list or JSON list of names."""
 	names = frappe.parse_json(applications) if isinstance(applications, str) else applications
@@ -818,7 +818,7 @@ def _jd_ask(job, status, setting_field):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def submit_jd(job):
 	job = _jd(job)
 	if job.jd_status != JD_DRAFT:
@@ -832,7 +832,7 @@ def submit_jd(job):
 	return job.jd_status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def approve_jd(job, comments=""):
 	job = _jd(job)
 	chain = _jd_approvers(job)
@@ -866,7 +866,7 @@ def approve_jd(job, comments=""):
 	return job.jd_status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_back_jd(job, comments):
 	job = _jd(job)
 	if not comments:
@@ -885,7 +885,7 @@ def send_back_jd(job, comments):
 	return job.jd_status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def close_jd(job, reason="Position filled"):
 	job = _jd(job)
 	if job.jd_status == JD_CLOSED:
@@ -1010,7 +1010,7 @@ def jd_documents(job):
 	)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_presentation_guidelines(application, academician=0, practitioner=0):
 	"""Recruiter triggers the panel presentation guideline document(s) for SOD: one per ticked box."""
 	app = frappe.get_doc(APP, application)
@@ -1095,7 +1095,7 @@ def get_flow(application):
 	}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_information_summary_link(application):
 	app = frappe.get_doc(APP, application)
 	app.check_permission("write")

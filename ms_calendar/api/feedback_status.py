@@ -610,7 +610,7 @@ def _otp_email_allowed(doctype, link_id, email):
     return bool(_field_panelist_names([email]))
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 @rate_limit(limit=10, seconds=60 * 60)
 def send_feedback_otp(doctype, link_id, email):
     """Email a 6-digit code to a panel member before their first Submit."""

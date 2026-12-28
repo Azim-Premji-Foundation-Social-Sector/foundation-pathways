@@ -183,7 +183,7 @@ def get_field_registration_contact(application_id):
     )
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_schedule_free_slots(interviewer_emails, interview_date):
     """
     Fetches busy intervals for multiple interviewers using MS Graph getSchedule endpoint.
@@ -302,7 +302,7 @@ def get_schedule_free_slots(interviewer_emails, interview_date):
 import uuid  # frappe + requests are already imported at the top
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_calendar_event(
     event_title, start_datetime, end_datetime, interviewer_email, interviewee_email
 ):
@@ -429,7 +429,7 @@ def create_calendar_event(
         frappe.throw(f"Graph API error: {resp.status_code} - {resp.text}")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_org_rooms_and_availability(interview_date, start_time, end_time):
     """
     Lists every bookable room in the org and whether each is free for the
@@ -1605,7 +1605,7 @@ def _field_cancel_legacy_hybrid_event(headers, organizer_email, hybrid_event_id,
     _remove_event_from_attendee_calendars(headers, ical_uid, attendee_emails)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_interview_event(
     event_title,
     start_datetime,
@@ -3086,7 +3086,7 @@ comments/recommendations for the calibration process and final selection decisio
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_interview_event_content(doc_name):
     """
     Field Interview Schedule invites are sent by create_interview_event
@@ -3136,7 +3136,7 @@ def get_interview_event_content(doc_name):
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_interview_event(
     doc_name,
     start_datetime,
@@ -3809,7 +3809,7 @@ def _display_interview_time(value):
         return raw
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview_event(name, reason=None):
     """
     Cancels an already-scheduled Field Interview Schedule. The recruiter
@@ -5251,7 +5251,7 @@ def download_school_teacher_excel(from_date=None, to_date=None, schools=None):
     frappe.local.response.type = "binary"
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def notify_others_on_feedback_submission(
     application_id,
     submitted_by_email,

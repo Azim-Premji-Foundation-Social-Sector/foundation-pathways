@@ -525,7 +525,7 @@ def _cancel_legacy_hybrid_event(headers, organizer_email, name, hybrid_event_id,
     _save_hybrid_event_id(name, "")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_org_rooms_and_availability(interview_date, start_time, end_time):
     """
     Lists every bookable room in the org and whether each is free for the
@@ -856,7 +856,7 @@ def _upload_large_attachment(headers, organizer_email, event_id, file_path, file
             offset += chunk_len
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_interview_event(
     start_datetime,
     end_datetime,
@@ -1133,7 +1133,7 @@ def create_interview_event(
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_interview_event(
     name,
     start_datetime,
@@ -1531,7 +1531,7 @@ def _remove_cancelled_event_in_background(ical_uid, attendee_emails):
     _remove_event_from_attendee_calendars(_graph_headers(), ical_uid, attendee_emails)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview_event(name, reason=None):
     """
     Cancels an already-scheduled interview. Mirrors
@@ -1992,7 +1992,7 @@ def _build_mbbs_feedback_pdf(registration_name):
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def generate_mbbs_feedback_pdf(registration_name):
     if not registration_name:
         return {"status": "error", "message": "Registration name required"}

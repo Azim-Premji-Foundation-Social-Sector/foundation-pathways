@@ -3,7 +3,7 @@ import frappe, requests
 from datetime import timedelta
 from frappe.utils import get_datetime
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_schedule_free_slots(interviewer_emails, interview_date):
     """
     Fetches busy intervals for multiple interviewers using MS Graph getSchedule endpoint.
@@ -91,7 +91,7 @@ def get_schedule_free_slots(interviewer_emails, interview_date):
 
 import uuid  # frappe + requests are already imported at the top
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_calendar_event(event_title, start_datetime, end_datetime, interviewer_email, interviewee_email):
     """
     Schedules a new calendar event using Microsoft Graph (HR as organizer),
@@ -206,7 +206,7 @@ def create_calendar_event(event_title, start_datetime, end_datetime, interviewer
         frappe.throw(f"Graph API error: {resp.status_code} - {resp.text}")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_org_rooms_and_availability(interview_date, start_time, end_time):
     import frappe
     import requests
@@ -640,7 +640,7 @@ def _scholarship_interview_subject(applicant_name, applicant_role):
     return f"Discussion With- {applicant_name}{role_part}, Azim Premji Scholarship"
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_interview_event(event_title,
                            start_datetime,
                            end_datetime,
@@ -1096,7 +1096,7 @@ Azim Premji Foundation</p>
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_interview_event(
     name,
     start_datetime,
@@ -1315,7 +1315,7 @@ def update_interview_event(
     return {"event_id": doc.event_id, "rescheduled": True}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview_event(name):
     """
     Cancels an already-scheduled Scholarship interview: cancels the Outlook
@@ -1855,7 +1855,7 @@ def _send_scholarship_feedback_submitted_email(feedback_doc):
     )
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_interview_schedule(
     name,
     start_datetime,
@@ -2079,7 +2079,7 @@ def _patch_scholarship_panel_onto_event(event_url, headers, payload, schedule_na
     return False
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_interview_schedule(
     name,
     start_datetime,
@@ -2316,7 +2316,7 @@ def update_interview_schedule(
     return {"event_id": doc.event_id, "rescheduled": True}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview_schedule(name):
     """
     Cancels an already-scheduled "Interview Schedule" record. Mirrors

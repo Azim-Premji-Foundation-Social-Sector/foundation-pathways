@@ -365,7 +365,7 @@ def _fellowship_doc(application_id):
 	return doc
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def resend_email(application_id, kind):
 	"""Desk buttons: send a Fellowship applicant email again."""
 	doc = _fellowship_doc(application_id)
@@ -606,7 +606,7 @@ def _load(name):
 	return schedule, registration, get_settings()
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def schedule_interview(name):
 	"""Creates the Outlook event for the panel (template 5, with resume /
 	application form / earlier feedback attached) and emails the applicant
@@ -674,7 +674,7 @@ def schedule_interview(name):
 	return {"event_id": event_id, "join_url": teams[0]}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def reschedule_interview(name):
 	"""Moves the existing Outlook event to the saved date/time/venue and
 	emails the applicant the new details."""
@@ -709,7 +709,7 @@ def reschedule_interview(name):
 	return {"event_id": schedule.event_id}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview(name, reason):
 	schedule, registration, settings = _load(name)
 	if not (reason or "").strip():
