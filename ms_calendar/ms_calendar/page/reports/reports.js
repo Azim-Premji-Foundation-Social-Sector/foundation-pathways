@@ -3524,13 +3524,21 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		_ivViewRows.forEach(function (r) {
 			var k = r._state + '||' + r._iv;
 			(groups[k] = groups[k] || []).push(r);
+			// All State panel members (server list) are also shown once more
+			// in their own All State group. Display only: Total is unchanged.
+			if (r._all_state) {
+				var ka = CV_ALL + '||' + r._iv;
+				(groups[ka] = groups[ka] || []).push(r);
+			}
 		});
+		// Order: states A-Z, then All State, then Other / Not specified.
+		function stRank(s) { return s === CV_OTHER ? 2 : (s === CV_ALL ? 1 : 0); }
 		var t1 = Object.keys(groups).map(function (k) {
 			var rows = groups[k];
-			return { key: k, state: rows[0]._state, name: rows[0]._ivName, rows: rows, interviews: uniq(rows, byInterview).length };
+			var st = k.split('||')[0];
+			return { key: k, state: st, name: rows[0]._ivName, rows: rows, interviews: uniq(rows, byInterview).length };
 		}).sort(function (a, b) {
-			var sa = a.state === CV_OTHER ? 1 : 0, sb = b.state === CV_OTHER ? 1 : 0;
-			return sa - sb || a.state.localeCompare(b.state) || b.interviews - a.interviews;
+			return stRank(a.state) - stRank(b.state) || a.state.localeCompare(b.state) || b.interviews - a.interviews;
 		});
 
 		function roundCells(rows, key) {
@@ -3570,13 +3578,18 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		_ivViewRows.forEach(function (r) { stCount[r._state] = (stCount[r._state] || 0) + 1; });
 		var states = Object.keys(stCount).filter(function (s) { return s !== CV_OTHER; })
 			.sort(function (a, b) { return stCount[b] - stCount[a] || a.localeCompare(b); });
+		// All State column = interviews of the All State panel members (they
+		// also stay in their job's state column, so columns can add up to
+		// more than Total).
+		if (_ivViewRows.some(function (r) { return r._all_state; })) states.push(CV_ALL);
 		if (stCount[CV_OTHER]) states.push(CV_OTHER);
 		var cols = states.concat([TOTAL]);
 		var periods = CT_QUARTERS.concat(['Year']);
 
 		function rowsFor(state, period) {
 			return _ivViewRows.filter(function (r) {
-				if (state !== TOTAL && r._state !== state) return false;
+				if (state === CV_ALL) { if (!r._all_state) return false; }
+				else if (state !== TOTAL && r._state !== state) return false;
 				return period === 'Year' || r._q === period;
 			});
 		}
@@ -3625,7 +3638,9 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'A slot = one scheduled interview; Averages = interviews per panel member in that period '
 			+ '(an interview with 2 panel members counts once in slots and once for each member). '
 			+ '"Not assigned" = interviews with no panel member saved on the schedule — not included in Averages. '
-			+ 'State = state of the job opening applied for. Only candidates in the Field departments (and Grants) are counted. Click a number to see the list.'
+			+ 'State = state of the job opening applied for (if blank, the state in the role, then the interview venue). '
+			+ 'All State = interviews of the panel members who cover all states (Anand Swaminathan, Anish Madhavan, Indu Prasad, Prajna Prahlad); '
+			+ 'they are also counted under their job\'s state. Only candidates in the Field departments (and Grants) are counted. Click a number to see the list.'
 			+ '</div>';
 
 		if (!_ivViewRows.length) {

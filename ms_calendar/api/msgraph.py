@@ -1995,14 +1995,19 @@ def create_interview_schedule(
 <p>Regards,<br>People Function<br>Azim Premji Foundation</p>
 """
 
-    requests.patch(
+    # This PATCH is what invites the panel. Its result used to be ignored, so
+    # when Graph refused it the event stayed with no attendees, the panel got
+    # nothing and the recruiter still saw "Outlook invite sent"
+    # (APSRF-5405 / APSRF-5413, 2026-12-10).
+    panel_invite_sent = _patch_scholarship_panel_onto_event(
         event_url,
-        headers=headers,
-        json={
+        headers,
+        {
             "attendees": attendees,
             "body": {"contentType": "HTML", "content": interviewer_body},
             "showAs": "busy",
         },
+        name,
     )
 
     # Sent from a background worker so scheduling doesn't wait on the SMTP
@@ -2018,7 +2023,15 @@ def create_interview_schedule(
         delayed=False,
     )
 
-    frappe.msgprint("✅ Event created successfully. Outlook invite sent.")
+    if panel_invite_sent:
+        frappe.msgprint("✅ Event created successfully. Outlook invite sent.")
+    else:
+        frappe.msgprint(
+            "The candidate email was sent, but the Outlook invite did <b>not</b> reach the "
+            "interviewer(s). Click <b>Modify The Schedule</b> and save to send it again.",
+            title="Interviewer invite not sent",
+            indicator="red",
+        )
 
     if name:
         frappe.db.set_value(
@@ -2029,7 +2042,41 @@ def create_interview_schedule(
         )
         _save_interview_schedule_hybrid_event_id(name, "")
 
-    return {"event_id": event_id, "join_url": join_web_url, "is_online": is_online}
+    return {
+        "event_id": event_id,
+        "join_url": join_web_url,
+        "is_online": is_online,
+        "panel_invite_sent": panel_invite_sent,
+    }
+
+
+def _patch_scholarship_panel_onto_event(event_url, headers, payload, schedule_name):
+    """PATCH the panel (attendees + body) onto a just-created Scholarship event.
+    True when Graph accepted it. An error reply means Graph applied nothing
+    and sent no invite, so it is tried once more; a timeout is not retried,
+    because the first PATCH may still have gone through and a second one
+    would send the panel a duplicate invite. Every failure goes to the
+    Error Log with Graph's reply."""
+    import time
+
+    detail = ""
+    for attempt in (1, 2):
+        try:
+            res = requests.patch(event_url, headers=headers, json=payload, timeout=60)
+        except requests.exceptions.RequestException as err:
+            detail = f"attempt {attempt}: {err}"
+            break
+        if res.ok:
+            return True
+        detail = f"attempt {attempt}: HTTP {res.status_code} {res.text[:1500]}"
+        if attempt == 1:
+            time.sleep(2)
+
+    frappe.log_error(
+        title="Scholarship panel invite PATCH failed",
+        message=f"Interview Schedule {schedule_name}: {detail}",
+    )
+    return False
 
 
 @frappe.whitelist()

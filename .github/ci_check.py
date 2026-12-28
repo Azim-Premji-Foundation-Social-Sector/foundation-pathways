@@ -3,7 +3,8 @@
 
 Runs on GitHub Actions for every pull request (.github/workflows/ci.yml, one
 job per check group), and locally:
-  python3 .github/ci_check.py [--root PATH] [--only python,hooks,json,js,secrets]
+  python3 .github/ci_check.py [--root PATH] [--only python,hooks,json,js,secrets,guards]
+                               [--base GIT_REF]     (guards: what changed since GIT_REF)
 
 Each check is a problem this repo has really had:
   1. python-syntax   every .py compiles.
@@ -21,6 +22,21 @@ Each check is a problem this repo has really had:
   7. no-submittable  no DocType JSON has "is_submittable": 1 (team rule: use a
                      status field instead).
   8. secrets         no API tokens / private keys in the tree (the repo is public).
+  9. patches         every line of patches.txt is a module with an execute().
+ 10. sync-guard      api/sync_client_scripts.py still has DEV_ONLY_FORM_DOCTYPES
+                     (it stops older local JS overwriting prod's live scripts
+                     after every migrate).
+ Release guards (--only guards --base REF; only look at files the PR changes):
+ 11. live-custom     the PR must not add/change the JSON of a DocType that is a
+                     Custom DocType (custom=1) on live: a migrate would turn it
+                     into a standard DocType with this file's (older) fields.
+                     List: .github/live_custom_doctypes.sha256 (hashed names).
+ 12. fixtures        fixtures/*.json is imported with force=True on EVERY
+                     migrate and overwrites the live records. A PR that changes
+                     it fails until someone compared it with live and added the
+                     PR label "fixtures-checked".
+ 13. guest-api       new @frappe.whitelist(allow_guest=True) functions are listed
+                     as warnings (anyone on the internet can call them).
 
 Exit code 0 = all passed, 1 = at least one failed.
 """
@@ -59,7 +75,11 @@ def walk(root, exts):
 class Result:
     def __init__(self):
         self.errors = []
+        self.warnings = []
         self.counts = {}
+
+    def warn(self, check, path, msg):
+        self.warnings.append((check, path, msg))
 
     def fail(self, check, path, msg):
         self.errors.append((check, path, msg))
@@ -257,6 +277,124 @@ def check_js(root, res):
             res.fail("js-syntax", rel(root, p), f"line {where}: {line.strip()}")
 
 
+def check_patches(root, res):
+    path = os.path.join(root, APP, "patches.txt")
+    if not os.path.isfile(path):
+        return
+    n = 0
+    for i, line in enumerate(open(path, encoding="utf-8"), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line or line.startswith("["):
+            continue
+        n += 1
+        mod = line.split()[0]
+        if mod.startswith("execute:"):
+            continue
+        f = module_file(root, mod)
+        if not f or os.path.isdir(f):
+            res.fail("patches", f"{APP}/patches.txt", f"line {i}: {mod}: module not found")
+            continue
+        names = top_level_names(f)
+        if names is not None and "execute" not in names:
+            res.fail("patches", f"{APP}/patches.txt", f"line {i}: {mod} has no execute()")
+    res.ran("patches", n)
+
+
+def check_sync_guard(root, res):
+    path = os.path.join(root, APP, "api", "sync_client_scripts.py")
+    if not os.path.isfile(path):
+        return
+    res.ran("sync-guard", 1)
+    names = top_level_names(path) or set()
+    if "DEV_ONLY_FORM_DOCTYPES" not in names:
+        res.fail("sync-guard", rel(root, path),
+                 "DEV_ONLY_FORM_DOCTYPES is gone: after every migrate, older local JS would overwrite prod's live Client Scripts")
+
+
+def _git(root, *args):
+    r = subprocess.run(["git", "-C", root, *args], capture_output=True, text=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _name_hash(name):
+    import hashlib
+    return hashlib.sha256(name.strip().lower().encode()).hexdigest()
+
+
+def check_guards(root, res, base):
+    if not base or set(base) == {"0"}:
+        print("  (no --base: release guards skipped)")
+        return
+    out = _git(root, "diff", "--name-only", "--diff-filter=ACMR", f"{base}...HEAD")
+    if out is None:
+        out = _git(root, "diff", "--name-only", "--diff-filter=ACMR", base, "HEAD")
+    if out is None:
+        res.fail("guards", "-", f"could not diff against {base} (checkout needs fetch-depth: 0)")
+        return
+    changed = [f for f in out.splitlines() if f.strip()]
+    res.ran("changed-files", len(changed))
+
+    # 11. live-custom DocTypes
+    hashes = set()
+    lst = os.path.join(root, ".github", "live_custom_doctypes.sha256")
+    if os.path.isfile(lst):
+        hashes = {h.strip() for h in open(lst) if re.fullmatch(r"[0-9a-f]{64}", h.strip())}
+    seen = 0
+    for f in changed:
+        if not (f.endswith(".json") and "/doctype/" in f):
+            continue
+        try:
+            data = json.load(open(os.path.join(root, f), encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not (isinstance(data, dict) and data.get("doctype") == "DocType"):
+            continue
+        seen += 1
+        if _name_hash(data.get("name", "")) in hashes:
+            res.fail("live-custom", f, f'"{data.get("name")}" is a Custom DocType (custom=1) on live. Shipping its JSON '
+                     "would turn it into a standard DocType on migrate. Change it on the site (Customize / DocType form), "
+                     "and drop this file from the PR.")
+    res.ran("live-custom", seen)
+
+    # 12. fixtures
+    fx = [f for f in changed if f.startswith(f"{APP}/fixtures/") and f.endswith(".json")]
+    res.ran("fixtures", len(fx))
+    if fx and os.environ.get("FIXTURES_CHECKED", "").lower() != "true":
+        for f in fx:
+            res.fail("fixtures", f, "fixtures are force-imported on EVERY migrate and overwrite the live records. Compare "
+                     "each record with live first, then add the PR label \"fixtures-checked\" and re-run.")
+
+    # 13. new guest endpoints (warning only)
+    def guest_funcs(src):
+        try:
+            tree = ast.parse(src)
+        except SyntaxError:
+            return set()
+        found = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                for d in node.decorator_list:
+                    if isinstance(d, ast.Call) and any(
+                            k.arg == "allow_guest" and isinstance(k.value, ast.Constant) and k.value.value
+                            for k in d.keywords):
+                        found.add(node.name)
+        return found
+
+    g = 0
+    for f in changed:
+        if not f.endswith(".py"):
+            continue
+        try:
+            now = guest_funcs(open(os.path.join(root, f), encoding="utf-8").read())
+        except OSError:
+            continue
+        before = guest_funcs(_git(root, "show", f"{base}:{f}") or "")
+        for fn in sorted(now - before):
+            g += 1
+            res.warn("guest-api", f, f"new guest endpoint {fn}(): anyone can call it — check permissions + rate_limit")
+    res.ran("guest-api", g)
+
+
 def check_secrets(root, res):
     n = 0
     for p in walk(root, (".py", ".js", ".json", ".html", ".md", ".txt", ".toml", ".cfg", ".yml", ".yaml", ".css")):
@@ -277,11 +415,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     ap.add_argument("--only", default="python,hooks,json,js,secrets",
-                    help="comma list of check groups: python, hooks, json, js, secrets (default: all)")
+                    help="comma list of check groups: python, hooks, json, js, secrets, guards "
+                         "(default: all but guards)")
+    ap.add_argument("--base", default="", help="git ref the PR is compared with (guards)")
     args = ap.parse_args()
     root = os.path.abspath(args.root)
     groups = {g.strip() for g in args.only.split(",") if g.strip()}
-    unknown = groups - {"python", "hooks", "json", "js", "secrets"}
+    unknown = groups - {"python", "hooks", "json", "js", "secrets", "guards"}
     if unknown:
         ap.error(f"unknown check group(s): {', '.join(sorted(unknown))}")
     res = Result()
@@ -289,6 +429,8 @@ def main():
         check_python(root, res)
     if "hooks" in groups:
         check_hooks(root, res)
+        check_patches(root, res)
+        check_sync_guard(root, res)
     if "json" in groups:
         check_json(root, res)
     if "js" in groups:
@@ -297,15 +439,25 @@ def main():
             res.fail("js-syntax", "-", "node is not installed")
     if "secrets" in groups:
         check_secrets(root, res)
+    if "guards" in groups:
+        check_guards(root, res, args.base)
 
-    order = ["python-syntax", "app-imports", "hooks-paths", "hooks-assets", "json", "js-syntax", "no-submittable", "secrets"]
+    order = ["python-syntax", "app-imports", "hooks-paths", "hooks-assets", "patches", "sync-guard", "json", "js-syntax",
+             "no-submittable", "secrets", "changed-files", "live-custom", "fixtures", "guest-api"]
     failed = {c for c, _, _ in res.errors}
     print("ms_calendar CI")
     for c in order:
         if c not in res.counts:
             continue
-        mark = "FAIL" if c in failed else "ok  "
+        warned = {w[0] for w in res.warnings}
+        mark = "FAIL" if c in failed else ("warn" if c in warned else "ok  ")
         print(f"  {mark} {c:<15} {res.counts[c]} checked")
+    if res.warnings:
+        print("\nWarnings:")
+        for c, p, m in res.warnings:
+            print(f"  [{c}] {p}: {m}")
+            if os.environ.get("GITHUB_ACTIONS"):
+                print(f"::warning file={p},title={c}::{m}")
     if res.errors:
         print("\nProblems:")
         for c, p, m in res.errors:

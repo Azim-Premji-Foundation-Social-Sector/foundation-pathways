@@ -7,8 +7,8 @@ name: CI
 on:
   pull_request:
     branches: [develop, Develop-UAT, Develop-live, main]
-  push:
-    branches: [develop]
+    # labeled/unlabeled: re-run the guards when "fixtures-checked" is added
+    types: [opened, synchronize, reopened, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -31,7 +31,7 @@ jobs:
       - run: python .github/ci_check.py --only python
 
   hooks:
-    name: hooks.py paths & asset files
+    name: hooks.py, patches & sync guard
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -76,6 +76,49 @@ jobs:
         with:
           python-version: "3.11"
       - run: python .github/ci_check.py --only secrets
+
+  lint:
+    name: Bug lint (ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "ruff==0.17.6"
+      # Only rules that are real bugs at run time (not style):
+      # F821 undefined name, F811 duplicate def/import, F823 "_" etc. used before
+      # local assignment (crashed ms_finance.schedule_interview), F632 "is" with
+      # a literal, F601/F602 duplicate dict keys, F631 assert on tuple,
+      # F70x break/continue/return/yield outside a loop/function,
+      # PLE0101/0116/1142 return in __init__ / continue in finally / await outside async,
+      # B006 mutable default argument.
+      - run: >-
+          ruff check --isolated --output-format github
+          --select F821,F811,F823,F632,F601,F602,F631,F702,F704,F706,F707,PLE0101,PLE0116,PLE1142,B006
+          --config "lint.typing-modules=['frappe.types.DF']"
+          --exclude .github .
+
+  guards:
+    name: Release guards (live-custom DocTypes, fixtures, guest APIs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compare with the base branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+          FIXTURES_CHECKED: ${{ contains(github.event.pull_request.labels.*.name, 'fixtures-checked') }}
+        run: |
+          if [ -n "$BASE_REF" ]; then base="origin/$BASE_REF"; else base="$BEFORE"; fi
+          python .github/ci_check.py --only guards --base "$base"
 
   frappe-import:
     name: Frappe v15 import (all modules)

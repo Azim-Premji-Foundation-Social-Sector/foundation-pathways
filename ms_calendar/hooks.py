@@ -1,6 +1,6 @@
 # app_name = "ms_calendar"
-# app_title = "Ms Calendar"
-# app_publisher = "Augustin Moses"
+# app_title = "Foundation Pathways"
+# app_publisher = "Mahaveer Ram"
 # app_description = "A custom calendar app for managing events and schedules."
 # app_email = "tech4socialsector@azimpremjifoundation.org"
 # app_license = "mit"
@@ -408,8 +408,8 @@
 
 
 app_name = "ms_calendar"
-app_title = "Ms Calendar"
-app_publisher = "Augustin Moses"
+app_title = "Foundation Pathways"
+app_publisher = "Mahaveer Ram"
 app_description = "A custom calendar app for managing events and schedules."
 app_email = "tech4socialsector@azimpremjifoundation.org"
 app_license = "mit"
@@ -474,6 +474,7 @@ doc_events = {
             "ms_calendar.api.resume_rename.on_phil_registration",
             "ms_calendar.api.applicant_master_sync.sync_phil_registration_to_applicant_master",
             "ms_calendar.api.talent_pool.on_status_change",
+            "ms_calendar.api.feedback_merge.copy_feedback_to_document_collection",
         ],
     },
     # NOTE: this site's live doctype is "Field Registration Form" (no "1") —
@@ -635,7 +636,48 @@ doc_events = {
             "ms_calendar.api.ms_field.send_field_feedback_submitted_email",
         ]
     },
+    # Azim Premji University JDs are Job Openings with unit "Azim Premji
+    # University": rounds preview + Open/Closed from the JD approval status.
+    "Job Opening": {"validate": "ms_calendar.api.ms_university.validate_job_opening"},
+    # University DocTypes are custom DocTypes (editable on the site), so their
+    # document logic lives in ms_calendar.api.ms_university_events.
+    "University Registration Form": {
+        "before_insert": "ms_calendar.api.ms_university_events.application_before_insert",
+        "validate": "ms_calendar.api.ms_university_events.application_validate",
+        "on_update": "ms_calendar.api.ms_university_events.application_on_update",
+        "after_insert": "ms_calendar.api.ms_university.on_application_insert",
+    },
+    "University Interview Schedule": {
+        "validate": "ms_calendar.api.ms_university_events.schedule_validate",
+        "after_insert": "ms_calendar.api.ms_university_events.schedule_after_insert",
+    },
+    "University Feedback": {
+        "validate": "ms_calendar.api.ms_university_events.feedback_validate",
+        "after_insert": "ms_calendar.api.ms_university_events.feedback_after_insert",
+    },
+    "University Information Summary": {
+        "validate": "ms_calendar.api.ms_university_events.information_summary_validate",
+        "after_insert": "ms_calendar.api.ms_university_events.information_summary_after_insert",
+    },
+    "University Document Collection": {
+        "validate": "ms_calendar.api.ms_university_events.document_collection_validate",
+        "after_insert": "ms_calendar.api.ms_university_events.document_collection_after_insert",
+    },
+    # Enablers Feedback Form is custom on live (editable on the site), so its
+    # document logic runs from here, not from the DocType's class.
+    "Enablers Feedback Form": {
+        "validate": "ms_calendar.ms_calendar.doctype.enablers_feedback_form.enablers_feedback_form.validate",
+        "after_insert": "ms_calendar.ms_calendar.doctype.enablers_feedback_form.enablers_feedback_form.after_insert",
+    },
+    "University Fitment": {
+        "before_insert": "ms_calendar.api.ms_university_events.fitment_before_insert",
+        "validate": "ms_calendar.api.ms_university_events.fitment_validate",
+    },
 }
+
+# University Recruiters (without System Manager) see only University JDs.
+permission_query_conditions = {"Job Opening": "ms_calendar.api.ms_university.job_opening_query"}
+has_permission = {"Job Opening": "ms_calendar.api.ms_university.job_opening_permission"}
 
 # Client Script records that must exist on any site running this app
 # (the four Registration Forms are custom doctypes, so their client-side
@@ -701,7 +743,7 @@ fixtures = [
 # include js, css files in header of desk.html
 # Desktop page (/desk) background picture; touches only body.desktop-page.
 # Manual "?v=" cache-buster like frf_list.js: bump it when the file changes.
-app_include_css = ["/assets/ms_calendar/css/desktop_background.css?v=1"]
+app_include_css = ["/assets/ms_calendar/css/desktop_background.css?v=2"]
 # app_include_js = "/assets/ms_calendar/js/ms_calendar.js"
 
 # include js, css files in header of web template
@@ -726,9 +768,8 @@ app_include_css = ["/assets/ms_calendar/css/desktop_background.css?v=1"]
 # instead synced into a "Client Script" record on every migrate — see
 # ms_calendar.api.sync_client_scripts. The .js files themselves still live
 # under public/js/ as the source of truth; only the *loading mechanism*
-# differs from a normal (non-custom) doctype like "Job Opening" below.
+# differs from a normal (non-custom) doctype like "Interview Schedule" below.
 doctype_js = {
-    "Job Opening": "public/js/job_opening.js",
     # Scholarship "Interview Schedule" is a normal DocType here (its own
     # interview_schedule.js loads by itself) but a Custom DocType on live,
     # where this file is the Client Script "Interview Schedule Theme".
@@ -773,7 +814,7 @@ app_include_js = [
     "/assets/ms_calendar/js/activity_exact_time.js?v=2",
     # Workspace pages: full width, sidebar hidden until "Show sidebar" / ☰.
     # Manual "?v=" cache-buster: bump it when the file changes.
-    "/assets/ms_calendar/js/workspace_layout.js?v=2",
+    "/assets/ms_calendar/js/workspace_layout.js?v=4",
     # Talent Pool: Move / Resume buttons on the 5 unit registration forms and
     # in their list Actions menu. Manual "?v=" cache-buster: bump on change.
     "/assets/ms_calendar/js/talent_pool.js?v=2",
@@ -930,6 +971,8 @@ scheduler_events = {
 		"ms_calendar.api.ms_enablers.send_due_regret_emails",
 	],
 	"daily": [
+		# University: regret emails that are due + JDs past their deadline.
+		"ms_calendar.api.ms_university.daily",
 		"ms_calendar.api.ms_philanthropy.send_candidate_interview_reminders",
 	],
 	"cron": {

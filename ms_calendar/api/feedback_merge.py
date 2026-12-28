@@ -182,3 +182,19 @@ def _after_feedback_form_submitted_job(docname):
             title="Feedback Submitted Email Error",
             message=f"Philanthrophy Feedback Form {doc.name} ({doc.applicant_id}): {frappe.get_traceback()}",
         )
+
+
+def copy_feedback_to_document_collection(doc, method=None):
+	"""on_update of Phil Registration Form: when Application Status moves to
+	Fitment Stage, copy "Feedback Form One" into the applicant's Philanthrophy
+	Document Collection "Consolidated Feedback" (consolidated_feedback_pdf)."""
+	if doc.get("application_status") != "Fitment Stage" or not doc.get("feedback_form"):
+		return
+	before = doc.get_doc_before_save()
+	if before and before.get("application_status") == "Fitment Stage":
+		return
+	dc = "Philanthrophy Document Collection"
+	if not frappe.get_meta(dc).has_field("consolidated_feedback_pdf"):
+		return
+	for name in frappe.get_all(dc, filters={"applicant_id": doc.name}, pluck="name"):
+		frappe.db.set_value(dc, name, "consolidated_feedback_pdf", doc.feedback_form)

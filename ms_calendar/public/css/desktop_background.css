@@ -1,8 +1,11 @@
 /* Desktop page (/desk) background: a soft landscape picture behind the icon grid.
- * Only the desktop page has the body class "desktop-page", so no other desk page changes.
+ * Only the desktop page gets it. Frappe v16.65 puts the class "desktop-page" on <body> for
+ * every desk page, so that class can no longer tell the desktop apart. Instead the rules
+ * apply only while the desktop page container (#page-desktop) is on screen: Frappe hides a
+ * page it leaves with an inline "display: none".
  * Dark mode gets its own darker picture. Loaded through app_include_css in hooks.py.
  */
-body.desktop-page {
+body:has(#page-desktop:not([style*="none"])) {
 	background-color: #e9f1f4;
 	background-image: url("/assets/ms_calendar/images/desktop-background.svg");
 	background-size: cover;
@@ -13,25 +16,25 @@ body.desktop-page {
 }
 
 /* the header floats over the picture */
-body.desktop-page .desktop-navbar.navbar-container {
+body:has(#page-desktop:not([style*="none"])) .desktop-navbar.navbar-container {
 	background-color: rgba(255, 255, 255, 0.72);
 	backdrop-filter: blur(8px);
 	-webkit-backdrop-filter: blur(8px);
 }
 
 /* the wrappers must stay see-through so the picture shows */
-body.desktop-page .desktop-wrapper,
-body.desktop-page .desktop-container,
-body.desktop-page .page-container,
-body.desktop-page .main-section {
+body:has(#page-desktop:not([style*="none"])) .desktop-wrapper,
+body:has(#page-desktop:not([style*="none"])) .desktop-container,
+body:has(#page-desktop:not([style*="none"])) #page-desktop,
+body:has(#page-desktop:not([style*="none"])) #page-desktop .main-section {
 	background: transparent;
 }
 
-[data-theme="dark"] body.desktop-page {
+[data-theme="dark"] body:has(#page-desktop:not([style*="none"])) {
 	background-color: #151e23;
 	background-image: url("/assets/ms_calendar/images/desktop-background-dark.svg");
 }
 
-[data-theme="dark"] body.desktop-page .desktop-navbar.navbar-container {
+[data-theme="dark"] body:has(#page-desktop:not([style*="none"])) .desktop-navbar.navbar-container {
 	background-color: rgba(20, 26, 30, 0.72);
 }

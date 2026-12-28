@@ -1176,6 +1176,22 @@ def _outgoing_sender(organizer_email):
     )
 
 
+def _field_feedback_sender(organizer_email):
+    """Sender for Field feedback mails: the organizer's mailbox if it's set up
+    as an outgoing Email Account, else the Field recruitment mailbox. A site
+    without that outgoing account (ms.local, UAT) uses its default one."""
+    if organizer_email and frappe.db.exists(
+        "Email Account", {"email_id": organizer_email, "enable_outgoing": 1}
+    ):
+        return organizer_email
+    account = frappe.db.get_value(
+        "Email Account", {"email_id": _CANDIDATE_SENDER_EMAIL, "enable_outgoing": 1}, "name"
+    )
+    if account:
+        return f"{account} <{_CANDIDATE_SENDER_EMAIL}>"
+    return _outgoing_sender(None)
+
+
 def _field_auto_attach_fields(interview_round, applicant_role, department=None):
     """
     Field Registration Form attach fields auto-attached to a Field
@@ -6391,24 +6407,12 @@ def _send_field_feedback_submitted_email(feedback_doc):
     <p>Warm regards,<br>Recruitment Team<br>Azim Premji Foundation</p>
     """
 
-    # Organizer's mailbox if it's set up as an outgoing Email Account, else the
-    # default outgoing account — never the session user, which for the
-    # public feedback web form is often Guest.
-    if schedule.organizer_email and frappe.db.exists(
-        "Email Account", {"email_id": schedule.organizer_email, "enable_outgoing": 1}
-    ):
-        sender = schedule.organizer_email
-    else:
-        sender = frappe.db.get_value(
-            "Email Account", {"default_outgoing": 1, "enable_outgoing": 1}, "email_id"
-        )
-
     make_communication(
         doctype="Field Interview Schedule",
         name=schedule.name,
         content=body,
         subject=f"Re: {subject}" if root else subject,
-        sender=sender,
+        sender=_field_feedback_sender(schedule.organizer_email),
         recipients=recipients,
         cc=cc_list or None,
         send_email=True,
