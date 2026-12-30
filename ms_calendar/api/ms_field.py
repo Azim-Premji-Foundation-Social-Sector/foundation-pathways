@@ -145,6 +145,16 @@ _HEALTH_FEEDBACK_URLS = {
 }
 
 
+# Grants: same flow as Health, but with its own three web forms (2026-12-30).
+_GRANTS_FEEDBACK_URLS = {
+    **_HEALTH_FEEDBACK_URLS,
+    "recruiter round": "https://pathways.azimpremjifoundation.org/grants-recruitment-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
+    "functional round": "https://pathways.azimpremjifoundation.org/grants-functional-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
+    "leader round-1": "https://pathways.azimpremjifoundation.org/grants-final-round-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
+    "leader round-2": "https://pathways.azimpremjifoundation.org/grants-final-round-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
+}
+
+
 def _is_health_flow_department(department):
     """True for Field departments that run the Resource Person – Health
     interview flow and its feedback forms (Recruiter → Functional →
@@ -917,7 +927,8 @@ def _resolve_field_feedback_url(
             )
 
     elif _is_health:
-        _tmpl = _HEALTH_FEEDBACK_URLS.get(_round_norm, "")
+        _urls = _GRANTS_FEEDBACK_URLS if "grants" in _dept_raw else _HEALTH_FEEDBACK_URLS
+        _tmpl = _urls.get(_round_norm, "")
         if _tmpl:
             feedback_url = _tmpl.format(app_id=_app_q, applicant_name=_name_q)
 
