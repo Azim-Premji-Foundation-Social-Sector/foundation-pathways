@@ -272,7 +272,7 @@ def _names(names):
 	return [n for n in dict.fromkeys(names or []) if n]
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def move_to_talent_pool(doctype, names, remarks=None, send_email=1):
 	"""Moves the given applications to the Talent Pool."""
 	_check_doctype(doctype)
@@ -282,7 +282,7 @@ def move_to_talent_pool(doctype, names, remarks=None, send_email=1):
 	return _run_or_enqueue("move", doctype, names, kwargs)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def resume_from_talent_pool(doctype, names, resume_status=None, remarks=None):
 	"""Takes the given applications out of the Talent Pool. resume_status
 	empty / "__before__" = each one's status before it was moved."""

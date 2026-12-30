@@ -680,7 +680,7 @@ def preview_excel(
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def enqueue_import(
     file_url, doctype="Phil Registration Form", overrides=None, manual_mapping=None
 ):
@@ -1175,7 +1175,7 @@ def lookup_zayam_record(doctype, zayam_id):
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def attach_application_pdf(file_url, file_name=None, doctype="Phil Registration Form"):
     """
     Called once per confirmed PDF (see the "Bulk Attach Resumes" button).

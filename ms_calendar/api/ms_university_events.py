@@ -879,7 +879,7 @@ def _for_write(doctype, name):
 	return doc
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_invites(name):
 	s = _for_write(U.SCHEDULE, name)
 	if s.status != "Draft":
@@ -895,7 +895,7 @@ def send_invites(name):
 	return s.status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def reschedule(name, interview_date, from_time, to_time, meeting_link=None, venue=None):
 	s = _for_write(U.SCHEDULE, name)
 	if s.status not in ("Scheduled", "Rescheduled"):
@@ -914,7 +914,7 @@ def reschedule(name, interview_date, from_time, to_time, meeting_link=None, venu
 	return s.status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview(name, reason):
 	s = _for_write(U.SCHEDULE, name)
 	if s.status in ("Cancelled", "Completed"):
@@ -947,7 +947,7 @@ def cancel_interview(name, reason):
 	return s.status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def remind_panel(name):
 	"""Feedback reminder to panel members who have not submitted yet."""
 	s = _for_write(U.SCHEDULE, name)
@@ -1031,7 +1031,7 @@ def _require_setting_email(fieldname):
 		frappe.throw(_("Please fill {0} in University Settings first.").format(fieldname))
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def send_to_cb(name):
 	"""Fitment email to C&B with the documents (process doc annexure 5)."""
 	f = _for_write(U.FITMENT, name)
@@ -1079,7 +1079,7 @@ def send_to_cb(name):
 	return f.offer_status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def mark_offer_released(name, final_offer_amount=None):
 	f = _for_write(U.FITMENT, name)
 	if f.offer_status != "Fitment Sent to C&B":
@@ -1105,7 +1105,7 @@ def mark_offer_released(name, final_offer_amount=None):
 	return f.offer_status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def mark_offer_accepted(name):
 	f = _for_write(U.FITMENT, name)
 	if f.offer_status != "Offer Released":
@@ -1144,7 +1144,7 @@ def mark_offer_accepted(name):
 	return f.offer_status
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def mark_offer_declined(name, reason):
 	f = _for_write(U.FITMENT, name)
 	if f.offer_status not in ("Offer Released", "Fitment Sent to C&B"):

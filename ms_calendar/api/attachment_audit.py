@@ -262,7 +262,7 @@ def fix_prefix_mismatches(dry_run=True):
     return {"dry_run": dry_run, "fixed_count": len(fixed), "fixed": fixed, "errors": errors}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def fix_prefix_mismatches_as_report(dry_run=True):
     frappe.only_for("System Manager")
     if isinstance(dry_run, str):

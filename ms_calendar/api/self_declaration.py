@@ -348,7 +348,7 @@ def _relabel(doctype, field):
     frappe.db.commit()
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def backfill_self_declaration_pdfs(unit_form=None, only_missing=1):
     """Make the PDF for declarations submitted before this existed.
     System Manager only. unit_form = one registration DocType, or all."""

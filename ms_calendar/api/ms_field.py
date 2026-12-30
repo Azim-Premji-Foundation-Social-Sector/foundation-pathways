@@ -183,7 +183,7 @@ def get_field_registration_contact(application_id):
     )
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_schedule_free_slots(interviewer_emails, interview_date):
     """
     Fetches busy intervals for multiple interviewers using MS Graph getSchedule endpoint.
@@ -302,7 +302,7 @@ def get_schedule_free_slots(interviewer_emails, interview_date):
 import uuid  # frappe + requests are already imported at the top
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_calendar_event(
     event_title, start_datetime, end_datetime, interviewer_email, interviewee_email
 ):
@@ -429,7 +429,7 @@ def create_calendar_event(
         frappe.throw(f"Graph API error: {resp.status_code} - {resp.text}")
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_org_rooms_and_availability(interview_date, start_time, end_time):
     """
     Lists every bookable room in the org and whether each is free for the
@@ -1284,7 +1284,10 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
         feedback.append("technical_feedback")
 
     merit = [] if is_health else ["filed_merit_track_test"]
-    return base + feedback + merit
+    # Previous year's feedback goes with every round; empty ones are skipped.
+    meta = frappe.get_meta("Field Registration Form")
+    previous = [f for f in _FRF_PREVIOUS_FEEDBACK_LABELS if meta.has_field(f)]
+    return base + feedback + merit + previous
 
 
 def _upsert_candidate_calendar_event(
@@ -1605,7 +1608,7 @@ def _field_cancel_legacy_hybrid_event(headers, organizer_email, hybrid_event_id,
     _remove_event_from_attendee_calendars(headers, ical_uid, attendee_emails)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_interview_event(
     event_title,
     start_datetime,
@@ -2113,7 +2116,9 @@ def create_interview_event(
             # exists but its PDF doesn't yet.
             _included = frappe.parse_json(include_attach_fields) if include_attach_fields else []
             for _inc in _included:
-                if _inc in _FRF_ATTACH_LABELS and _inc not in auto_attach_fields:
+                if (
+                    _inc in _FRF_ATTACH_LABELS or _inc in _FRF_PREVIOUS_OTHER_LABELS
+                ) and _inc not in auto_attach_fields:
                     _ensure_frf_attachment(application_id, _inc)
                     srf.set(_inc, frappe.db.get_value(_frf_doctype, application_id, _inc))
                     auto_attach_fields.append(_inc)
@@ -2137,6 +2142,14 @@ def create_interview_event(
                 )
                 _af_fname = _afd[0]["file_name"] if _afd else web_path.split("/")[-1]
 
+                # Last year's PDFs often share a file name with this year's,
+                # so send them under their label to tell the two apart.
+                _prev_label = _FRF_PREVIOUS_FEEDBACK_LABELS.get(field) or _FRF_PREVIOUS_OTHER_LABELS.get(field)
+                _send_as = None
+                if _prev_label:
+                    _ext = os.path.splitext(_af_fname)[1]
+                    _send_as = _af_fname = f"{_prev_label.replace('/', '-')}{_ext}"
+
                 # Skip if this file was already added (avoid duplicates)
                 if _af_fname.lower() in _already_added:
                     continue
@@ -2146,6 +2159,7 @@ def create_interview_event(
                     # not just whichever one the lookup above happened to
                     # return first — see _resolve_attachment_bytes.
                     _af_fname, _af_bytes = _resolve_attachment_bytes(web_path)
+                    _af_fname = _send_as or _af_fname
                     if len(_af_bytes) > 5 * 1024 * 1024:
                         frappe.log_error(
                             title="Interview Auto-Attach Error",
@@ -3086,7 +3100,7 @@ comments/recommendations for the calibration process and final selection decisio
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def get_interview_event_content(doc_name):
     """
     Field Interview Schedule invites are sent by create_interview_event
@@ -3136,7 +3150,7 @@ def get_interview_event_content(doc_name):
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def update_interview_event(
     doc_name,
     start_datetime,
@@ -3809,7 +3823,7 @@ def _display_interview_time(value):
         return raw
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview_event(name, reason=None):
     """
     Cancels an already-scheduled Field Interview Schedule. The recruiter
@@ -5251,7 +5265,7 @@ def download_school_teacher_excel(from_date=None, to_date=None, schools=None):
     frappe.local.response.type = "binary"
 
 
-@frappe.whitelist(allow_guest=True)
+@frappe.whitelist(allow_guest=True, methods=["POST"])
 def notify_others_on_feedback_submission(
     application_id,
     submitted_by_email,
@@ -6436,6 +6450,24 @@ _FRF_ATTACH_LABELS = {
     "technical_feedback": "Technical Round Feedback",
 }
 
+# "Previous Year Feedback Forms" section of the Registration Form. Custom
+# fields on the site, so always checked with meta.has_field before use.
+# Feedback ones are sent by default; the others are offered switched off.
+_FRF_PREVIOUS_FEEDBACK_LABELS = {
+    "previous_recruiter_feedback": "Previous Recruiter Round Feedback",
+    "previous_funcational_feedback": "Previous Subject/Education/Functional Feedback",
+    "previous_technical_feedback": "Previous Technical Round Feedback",
+    "previous_demo_feedback": "Previous Demo Round Feedback",
+    "previous_leader1_feedback": "Previous Leader Round 1 Feedback",
+    "previous_leader2_feedback": "Previous Leader Round 2 Feedback",
+}
+_FRF_PREVIOUS_OTHER_LABELS = {
+    "previous_application_form": "Previous Application Form",
+    "previous_": "Previous Self Declaration Form",
+    "previous_field_meritrac_mcq": "Previous Field Meritrac Test",
+    "previous_field_meritrac_evaluation": "Previous Field Meritrac Evaluation",
+}
+
 # Feedback-PDF fields → the Feedback Form doctypes that fill them, with the
 # PDF title each one's after_insert hook uses (see the
 # send_*_feedback_pdf_to_registration_form functions above). When the field
@@ -6702,6 +6734,10 @@ def _optional_attachment_items(applicant_id, default_fields, frf_values):
         else:
             continue
         items.append({"field": field, "label": label, "status": "optional", "note": note})
+    for field, label in _FRF_PREVIOUS_OTHER_LABELS.items():
+        if _frf_attachment_ok(frf_values.get(field)):
+            items.append({"field": field, "label": label, "status": "optional",
+                          "note": "On the Registration Form"})
     return items
 
 
@@ -6754,13 +6790,25 @@ def check_field_interview_attachments(
     frf_values = frappe.db.get_value(
         "Field Registration Form",
         application_id,
-        list(dict.fromkeys(fields + _FRF_OPTIONAL_FIELDS)),
+        [
+            f
+            for f in dict.fromkeys(fields + _FRF_OPTIONAL_FIELDS + list(_FRF_PREVIOUS_OTHER_LABELS))
+            if frappe.get_meta("Field Registration Form").has_field(f)
+        ],
         as_dict=True,
     ) or {}
 
     for field in fields:
         label = _FRF_ATTACH_LABELS.get(field, field)
         current_ok = _frf_attachment_ok(frf_values.get(field))
+
+        # Previous year files: listed only when present, never "missing".
+        if field in _FRF_PREVIOUS_FEEDBACK_LABELS:
+            if current_ok:
+                label = _FRF_PREVIOUS_FEEDBACK_LABELS[field]
+                result["ok"].append(label)
+                result["items"].append({"field": field, "label": label, "status": "ok"})
+            continue
 
         # Resume can't be generated, but the CV attached on the schedule
         # form itself goes out with the invite too.

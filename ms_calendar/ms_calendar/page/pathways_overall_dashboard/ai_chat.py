@@ -142,7 +142,7 @@ interviewer names. If asked, say that the dashboard list (click the card) shows 
 
 # ── entry point ───────────────────────────────────────────────────────────
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def ask(question, history=None, filters=None):
     """One chat turn. Returns {"answer": markdown, "steps": [...]} or {"error": ..., "message": ...}."""
     if frappe.session.user == "Guest" or frappe.get_cached_value("User", frappe.session.user, "user_type") != "System User":

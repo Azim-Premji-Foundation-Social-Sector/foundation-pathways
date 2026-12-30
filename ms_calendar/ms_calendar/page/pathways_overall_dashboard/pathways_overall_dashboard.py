@@ -52,7 +52,9 @@ PROGRAMS = [
         "key": "Field", "unit_label": "Field",
         "reg": "Field Registration Form",
         # Only these roles see this unit on the dashboard (see _can_prog).
-        "roles": ["Field Recruiter"],
+        # School Principal: rows are still limited by the user's User Permission
+        # on School (Field Registration Form.school), e.g. only Kalburgi.
+        "roles": ["Field Recruiter", "School Principal"],
         "title": "full_name_aadhaar", "email": "email_address", "phone": "phone_number",
         "role": "role", "status": "application_status",
         "unit": "units", "subunit": "department", "location": "location", "job_code": "job_code",

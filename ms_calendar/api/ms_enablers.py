@@ -702,7 +702,7 @@ def _fellowship_schedule(name):
 	return frappe.db.get_value(ERF, application_id, "department") == FELLOWSHIP_SUB_UNIT
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def schedule_interview(name):
 	"""Outlook invite to the interviewers (+ meeting room), applicant email
 	with a calendar file, applicant moved to the round's status (Recruiter
@@ -763,7 +763,7 @@ def schedule_interview(name):
 	return {"event_id": event_id, "join_url": teams[0]}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def reschedule_interview(name):
 	if _fellowship_schedule(name):
 		from ms_calendar.api import ms_finance
@@ -795,7 +795,7 @@ def reschedule_interview(name):
 	return {"event_id": schedule.event_id}
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def cancel_interview(name, reason):
 	if _fellowship_schedule(name):
 		from ms_calendar.api import ms_finance

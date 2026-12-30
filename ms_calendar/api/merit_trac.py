@@ -21,7 +21,7 @@
 # #             return frappe.request.environ.get(env_key)
 
 # #         api_key = get_request_header("Patner-key")
-# #         EXPECTED_KEY = "ToNnhB5chOh23fWz"
+# #         EXPECTED_KEY = "<removed>"
 # #         if not api_key or api_key != EXPECTED_KEY:
 # #             frappe.local.response.http_status_code = 401
 # #             return {
@@ -1266,7 +1266,14 @@ from frappe.utils import escape_html, flt, get_datetime
 @frappe.whitelist(allow_guest=True, methods=["POST"])
 def test_result_api():
     try:
-        expected_key = "ToNnhB5chOh23fWz"
+        # Partner key lives in the single DocType "MeritTrac credentials",
+        # never in code. Empty value rejects every call (fail closed).
+        expected_key = str(
+            frappe.db.get_single_value(
+                "MeritTrac credentials", "merittrac_partner_key"
+            )
+            or ""
+        ).strip()
         headers = frappe.request.headers or {}
 
         api_key = (
@@ -1286,7 +1293,7 @@ def test_result_api():
                 "message": "Unauthorized: Partner Key is missing"
             }
 
-        if not hmac.compare_digest(
+        if not expected_key or not hmac.compare_digest(
             str(api_key).strip(),
             str(expected_key).strip()
         ):
