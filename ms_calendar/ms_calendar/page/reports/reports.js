@@ -758,6 +758,26 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		return { app_received: 0, cv_shortlist: 0, cv_regret: 0, cv_pending: 0, other_process: 0 };
 	}
 
+	// Role columns of this report only. getCol() stays RP/ST for the others.
+	// HL, LH, EN and GT come from the department ("Health - Field", "Enablers -
+	// Field", "Grants - Field", ...), so they are no longer counted as RP/ST.
+	var AR_COLS = ['RP', 'ST', 'HL', 'LH', 'EN', 'GT'];
+	function getArCol(rec) {
+		var dept = (rec.department || '').toLowerCase();
+		var role = (rec.role || '').toLowerCase();
+		if (dept.includes('grants')) return 'GT';
+		if (dept.includes('enabler')) return 'EN';
+		if (dept.includes('health') || role.includes('health')) return 'HL';
+		if (dept.includes('livelihood') || role.includes('livelihood')) return 'LH';
+		return role.includes('teacher') ? 'ST' : 'RP';
+	}
+
+	function mkCols() {
+		var o = {};
+		AR_COLS.forEach(function (c) { o[c] = mkRow(); });
+		return o;
+	}
+
 	// Single source of truth for which application_status values fall into
 	// each named bucket — shared by the aggregator below and by the
 	// click-through drill-down dialog, so the count shown in a cell and the
@@ -767,6 +787,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		cv_regret: ['CV Reject', 'Rejected'],
 		cv_pending: ['New Applicant', 'Applied', 'On Hold'],
 	};
+
+	var AR_PERIOD = 'Selected Period';
 
 	function showAppsReceived() {
 		$('#rpt-main').html(`
@@ -923,8 +945,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 		function ensureMonth(ml) {
 			if (!_arData[ml]) {
-				_arData[ml] = { __total: { RP: mkRow(), ST: mkRow() } };
-				_arStates.forEach(function (s) { _arData[ml][s] = { RP: mkRow(), ST: mkRow() }; });
+				_arData[ml] = { __total: mkCols() };
+				_arStates.forEach(function (s) { _arData[ml][s] = mkCols(); });
 			}
 		}
 
@@ -936,8 +958,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			var mn = FIN_MONTHS[mi >= 3 ? mi - 3 : mi + 9];
 			var yr2 = mi >= 3 ? yr : yr + 1;
 			var ml = mn + '/' + String(yr2).slice(2);
-			var col = getCol(r.role);
-			if (!col) return;
+			var col = getArCol(r);
 			var state = getState(r);
 			if (!state) return;
 
@@ -1018,30 +1039,43 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			return;
 		}
 
-		// Build thead (static — states don't change)
+		// Build thead: one group of role columns per state, then Total
 		var thead = '<thead><tr>';
-		thead += '<th class="col-month" rowspan="3" style="z-index:25;">Month</th>';
-		thead += '<th class="col-status" rowspan="3" style="z-index:25;">Status</th>';
+		thead += '<th class="col-month" rowspan="2" style="z-index:25;">Month</th>';
+		thead += '<th class="col-status" rowspan="2" style="z-index:25;">Status</th>';
 		_arStates.forEach(function (s, si) {
 			var bg = STATE_COLORS[si % STATE_COLORS.length];
-			thead += '<th colspan="2" style="background:' + bg + ';">' + s + '</th>';
+			thead += '<th colspan="' + AR_COLS.length + '" style="background:' + bg + ';">' + s + '</th>';
 		});
-		thead += '<th colspan="2" style="background:#1F3A5F;color:#fff;">Total</th></tr>';
+		thead += '<th colspan="' + (AR_COLS.length + 1) + '" style="background:#1F3A5F;color:#fff;">Total</th></tr>';
 		thead += '<tr>';
 		_arStates.forEach(function (_s, si) {
 			var bg = STATE_COLORS[si % STATE_COLORS.length];
-			thead += '<th style="background:' + bg + ';font-size:10px;">Role</th><th style="background:' + bg + ';font-size:10px;">Role</th>';
+			AR_COLS.forEach(function (c) { thead += '<th style="background:' + bg + ';">' + c + '</th>'; });
 		});
-		thead += '<th style="background:#274C77;color:#fff;font-size:10px;">Role</th><th style="background:#274C77;color:#fff;font-size:10px;">Role</th></tr>';
-		thead += '<tr>';
-		_arStates.forEach(function (_s, si) {
-			var bg = STATE_COLORS[si % STATE_COLORS.length];
-			thead += '<th style="background:' + bg + ';">RP</th><th style="background:' + bg + ';">ST</th>';
+		AR_COLS.concat(['All']).forEach(function (c) { thead += '<th style="background:#274C77;color:#fff;">' + c + '</th>'; });
+		thead += '</tr></thead>';
+
+		function cell(cls, style, ml, state, col, key, val) {
+			return '<td class="col-num ' + cls + ' ar-cell" style="' + style + 'cursor:pointer;" '
+				+ 'data-month="' + ml + '" data-state="' + state + '" data-col="' + col + '" data-rowkey="' + key + '">'
+				+ (val || '') + '</td>';
+		}
+
+		// "Selected Period" block = sum of the ticked months
+		var period = { __total: mkCols() };
+		_arStates.forEach(function (s) { period[s] = mkCols(); });
+		selectedMonths.forEach(function (ml) {
+			Object.keys(period).forEach(function (s) {
+				AR_COLS.forEach(function (c) {
+					Object.keys(period[s][c]).forEach(function (k) { period[s][c][k] += _arData[ml][s][c][k]; });
+				});
+			});
 		});
-		thead += '<th style="background:#274C77;color:#fff;">RP</th><th style="background:#274C77;color:#fff;">ST</th></tr></thead>';
 
 		var tbody = '<tbody>';
-		selectedMonths.forEach(function (ml) {
+		selectedMonths.concat([AR_PERIOD]).forEach(function (ml) {
+			var data = ml === AR_PERIOD ? period : _arData[ml];
 			var rowCount = AR_ROW_DEFS.length;
 			AR_ROW_DEFS.forEach(function (rd, ri) {
 				tbody += '<tr class="' + (rd.isGrand ? 'row-grand' : '') + '">';
@@ -1050,23 +1084,16 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				}
 				tbody += '<td class="col-status" style="background:' + rd.bg + ';' + (rd.bold ? 'font-weight:700;' : '') + '">' + rd.label + '</td>';
 				_arStates.forEach(function (s) {
-					var bucket = (_arData[ml] && _arData[ml][s]) ? _arData[ml][s] : { RP: mkRow(), ST: mkRow() };
-					var rpV = bucket.RP[rd.key] || '';
-					var stV = bucket.ST[rd.key] || '';
-					tbody += '<td class="col-num ar-cell" style="background:' + rd.bg + ';cursor:pointer;" '
-						+ 'data-month="' + ml + '" data-state="' + s + '" data-col="RP" data-rowkey="' + rd.key + '">'
-						+ rpV + '</td>';
-					tbody += '<td class="col-num ar-cell" style="background:' + rd.bg + ';cursor:pointer;" '
-						+ 'data-month="' + ml + '" data-state="' + s + '" data-col="ST" data-rowkey="' + rd.key + '">'
-						+ stV + '</td>';
+					AR_COLS.forEach(function (c) {
+						tbody += cell('', 'background:' + rd.bg + ';', ml, s, c, rd.key, data[s][c][rd.key]);
+					});
 				});
-				var tot = (_arData[ml] && _arData[ml]['__total']) ? _arData[ml]['__total'] : { RP: mkRow(), ST: mkRow() };
-				tbody += '<td class="col-num col-total-rp ar-cell" style="cursor:pointer;" '
-					+ 'data-month="' + ml + '" data-state="" data-col="RP" data-rowkey="' + rd.key + '">'
-					+ (tot.RP[rd.key] || '') + '</td>';
-				tbody += '<td class="col-num col-total-st ar-cell" style="cursor:pointer;" '
-					+ 'data-month="' + ml + '" data-state="" data-col="ST" data-rowkey="' + rd.key + '">'
-					+ (tot.ST[rd.key] || '') + '</td>';
+				var all = 0;
+				AR_COLS.forEach(function (c) {
+					all += data.__total[c][rd.key];
+					tbody += cell('col-total-rp', '', ml, '', c, rd.key, data.__total[c][rd.key]);
+				});
+				tbody += cell('col-total-st', '', ml, '', '', rd.key, all);
 				tbody += '</tr>';
 			});
 		});
@@ -1087,11 +1114,12 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 				var d = new Date(appliedOf(r) + 'T00:00:00'); var mi = d.getMonth(); var yr = d.getFullYear();
 				var mn = FIN_MONTHS[mi >= 3 ? mi - 3 : mi + 9];
 				var yr2 = mi >= 3 ? yr : yr + 1;
-				if ((mn + '/' + String(yr2).slice(2)) !== ml) return false;
+				var recMonth = mn + '/' + String(yr2).slice(2);
+				if (ml === AR_PERIOD ? !_arSelected[recMonth] : recMonth !== ml) return false;
 				// state (empty = total, no filter)
 				if (state && getState(r) !== state) return false;
-				// col (RP / ST)
-				if (getCol(r.role) !== col) return false;
+				// role column (empty = all roles)
+				if (col && getArCol(r) !== col) return false;
 				// row key
 				if (rowkey === 'other_process') {
 					// Same "not any of the named buckets" test the aggregator
@@ -1109,7 +1137,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 
 			if (!matched.length) { frappe.msgprint('No records found.'); return; }
 
-			var title = (state || 'Total') + ' | ' + col + ' | ' + ml
+			var title = (state || 'Total') + ' | ' + (col || 'All') + ' | ' + ml
 				+ ' | ' + (rowkey === 'app_received' ? 'All Applications' : rowkey.replace('_', ' '))
 				+ ' (' + matched.length + ')';
 
@@ -2816,6 +2844,19 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		'Leader Round 1 Select',
 		'Leader Round 2 Select',
 	];
+	// Offer outcome rows, shown below the stages in the Conversion report only
+	// (Compare has its own Total Offers table). Each is a subset of the row above.
+	var CV_ROWS = CV_STAGES.concat(['Offer made', 'Offer accepted', 'Joined']);
+
+	// 0 = no offer, 1 = offer made, 2 = offer accepted, 3 = joined.
+	function cvOfferOf(r) {
+		var s = (r.application_status || '').trim().toLowerCase();
+		if (s === 'joined') return 3;
+		if (s === 'offer accepted' || s === 'not joined' || /^pre.?join/.test(s)) return 2;
+		if (s === 'offer' || s === 'offer sent' || s === 'offer declined') return 1;
+		return 0;
+	}
+
 	// Small second line under a stage name.
 	var CV_STAGE_HINT = { 4: 'Education Capacity · Subject · Technical & Functional Round' };
 
@@ -2957,6 +2998,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 					rec._q = ctQuarterOf(applied);
 					rec._state = cvStateOf(rec);
 					rec._stage = cvStageOf(rec);
+					var offer = cvOfferOf(rec);
+					rec._level = offer ? CV_STAGES.length - 1 + offer : rec._stage;
 					_cvAllRecs.push(rec);
 				});
 				populateCVDeptOptions();
@@ -2997,11 +3040,11 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		var counts = {};
 		groups.forEach(function (g) {
 			counts[g] = {};
-			periods.forEach(function (p) { counts[g][p] = CV_STAGES.map(function () { return 0; }); });
+			periods.forEach(function (p) { counts[g][p] = CV_ROWS.map(function () { return 0; }); });
 		});
 		_cvViewRecs.forEach(function (r) {
 			[r._state, CV_ALL].forEach(function (g) {
-				for (var i = 0; i <= r._stage; i++) {
+				for (var i = 0; i <= r._level; i++) {
 					counts[g][r._q][i]++;
 					counts[g].Total[i]++;
 				}
@@ -3024,7 +3067,7 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 		thead += '</tr></thead>';
 
 		var tbody = '<tbody>';
-		CV_STAGES.forEach(function (stage, si) {
+		CV_ROWS.forEach(function (stage, si) {
 			tbody += '<tr><td class="cv-stage">' + stage
 				+ (CV_STAGE_HINT[si] ? '<div style="font-weight:400;font-size:10.5px;color:#666;">' + CV_STAGE_HINT[si] + '</div>' : '') + '</td>';
 			groups.forEach(function (g) {
@@ -3048,6 +3091,8 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			+ 'CV Shortlisted = CV shortlisted or later · Test Select = passed the written test · '
 			+ 'Functional Round Select = Education Capacity, Subject, Technical or Functional Round selected (Demo round counts as passed) · '
 			+ 'Leader Round 1 / 2 Select = selected in that Leader round. Calibration, Document Collection, Fitment, Offer and later count as every round passed.<br>'
+			+ 'Offer made = status Offer, Offer Sent, Offer Declined or later · Offer accepted = Offer Accepted, Pre-join or later · '
+			+ 'Joined = status Joined.<br>'
 			+ 'Only applications in the Field departments (and Grants) are counted. '
 			+ 'State columns are added automatically for every state found in the data (most applications first). '
 			+ CV_OTHER + ' = state blank or not recognisable. All State = sum of all columns.'
@@ -3065,13 +3110,13 @@ frappe.pages['reports'].on_page_load = function (wrapper) {
 			var matched = _cvViewRecs.filter(function (r) {
 				if (g !== CV_ALL && r._state !== g) return false;
 				if (p !== 'Total' && r._q !== p) return false;
-				return r._stage >= si;
+				return r._level >= si;
 			});
 			if (!matched.length) { frappe.msgprint('No records found.'); return; }
-			showRecordsDialog(g + ' | ' + p + ' | ' + CV_STAGES[si], matched,
+			showRecordsDialog(g + ' | ' + p + ' | ' + CV_ROWS[si], matched,
 				['ID', 'Full Name', 'Status', 'Furthest Stage Passed', 'Role', 'State', 'Applied On'],
 				function (r) {
-					return [r.name, r.full_name_aadhaar, r.application_status, CV_STAGES[r._stage], r.role,
+					return [r.name, r.full_name_aadhaar, r.application_status, CV_ROWS[r._level], r.role,
 					getState(r), r._applied];
 				});
 		});
