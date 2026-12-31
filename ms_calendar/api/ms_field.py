@@ -2196,6 +2196,22 @@ def create_interview_event(
                 message=f"Auto-attach from SRF failed for {application_id}: {e}"[:2000],
             )
 
+        # Offline test result: no attach field, so printed from its record.
+        try:
+            _excluded = frappe.parse_json(exclude_attach_fields) if exclude_attach_fields else []
+            if _OFFLINE_TEST_FIELD not in _excluded:
+                _records = _print_source_records(application_id, _OFFLINE_TEST_FIELD)
+                _pdf = _print_records_pdf(_records) if _records else None
+                if _pdf:
+                    final_files.append(
+                        (f"{application_id}_offline_test_result.pdf", base64.b64encode(_pdf).decode())
+                    )
+        except Exception as e:
+            frappe.log_error(
+                title="Interview Auto-Attach Error",
+                message=f"Offline test result failed for {application_id}: {e}\n{frappe.get_traceback()}"[:2000],
+            )
+
     # ----------------------------------------
     # ROUND 1 TEMPLATES
     # ----------------------------------------
@@ -6517,14 +6533,25 @@ _FRF_PRINT_SOURCES = {
     "application_forms": [
         ("Field Application Form", "Field Application Form", "{applicant_id}_application_form.pdf", 0),
         ("ARP Application Form", "Standard", "{applicant_id}_application_form.pdf", 0),
+        ("Foundation Application Form", "Foundation Application Form",
+         "{applicant_id}_application_form_{name}.pdf", 1),
     ],
     "self_declaration": [
         ("Field Self Declaration", "Standard", "{applicant_id}_self_declaration.pdf", 0),
+        ("Foundation Self Declaration Form", "Foundation Self Declaration - Ruled",
+         "{applicant_id}_self_declaration_{name}.pdf", 1),
     ],
     "filed_merit_track_test": [
         ("Field MeritTrac Test Result", "Standard", "{applicant_id}_{name}_field_test_result.pdf", 1),
     ],
+    # No attach field on the Registration Form: printed straight into the invite.
+    "offline_test_result": [
+        ("Field Offline Result", "Standard", "{applicant_id}_{name}_offline_test_result.pdf", 1),
+    ],
 }
+
+_OFFLINE_TEST_FIELD = "offline_test_result"
+_OFFLINE_TEST_LABEL = "Offline Test Result"
 
 
 def _frf_attachment_ok(web_path):
@@ -6598,29 +6625,38 @@ def _print_source_records(applicant_id, target_field):
     for doctype, print_format, filename_tmpl, is_private in _FRF_PRINT_SOURCES.get(target_field, []):
         if not _source_doctype_usable(doctype):
             continue
-        for row in frappe.get_all(
-            doctype,
-            filters={"applicant_id": applicant_id},
-            fields=["name", "creation"],
-            order_by="creation asc",
-        ):
+        filters = {"applicant_id": applicant_id}
+        # The Foundation forms are shared by every unit.
+        if frappe.get_meta(doctype).has_field("source_form"):
+            filters["source_form"] = "Field Registration Form"
+        fields = ["name", "creation", "owner"]
+        if frappe.get_meta(doctype).has_field("source_application"):
+            fields.append("source_application")
+        if doctype == "Field Offline Result":
+            filters["test"] = ["!=", "Absent"]
+        for row in frappe.get_all(doctype, filters=filters, fields=fields, order_by="creation asc"):
+            if _is_copy_of_old_form(doctype, row):
+                continue
             records.append((row.creation, doctype, row.name, print_format, filename_tmpl, is_private))
     records.sort(key=lambda r: r[0])
     return records
 
 
-def _regenerate_print_pdf_for_field(applicant_id, target_field, records=None):
+def _is_copy_of_old_form(doctype, row):
     """
-    Rebuild an application form / self declaration / MeritTrac PDF from its
-    source record(s). When the applicant has more than one record (e.g. two
-    Self Declarations, or a Field + an ARP Application Form) every one is
-    printed and merged into ONE PDF, oldest first.
+    Old Field forms were copied into the Foundation forms (15/16 Dec 2026).
+    The original is already a source, so printing the copy would repeat it.
     """
-    if records is None:
-        records = _print_source_records(applicant_id, target_field)
-    if not records:
-        return False
+    if doctype == "Foundation Application Form":
+        return bool(row.get("source_application"))
+    if doctype == "Foundation Self Declaration Form":
+        return (row.get("owner") == "mercy.selvanayagi@azimpremjifoundation.org"
+                and str(row.get("creation")) < "2026-12-17")
+    return False
 
+
+def _print_records_pdf(records):
+    """One PDF (bytes) of every record in _print_source_records, or None."""
     pdf_parts = []
     for _creation, doctype, name, print_format, _tmpl, _private in records:
         if not frappe.db.exists("Print Format", print_format):
@@ -6642,9 +6678,25 @@ def _regenerate_print_pdf_for_field(applicant_id, target_field, records=None):
             pdf_parts.append(pdf_data)
 
     if not pdf_parts:
+        return None
+    return pdf_parts[0] if len(pdf_parts) == 1 else _merge_pdf_bytes(pdf_parts)
+
+
+def _regenerate_print_pdf_for_field(applicant_id, target_field, records=None):
+    """
+    Rebuild an application form / self declaration / MeritTrac PDF from its
+    source record(s). When the applicant has more than one record (e.g. two
+    Self Declarations, or a Field + an ARP Application Form) every one is
+    printed and merged into ONE PDF, oldest first.
+    """
+    if records is None:
+        records = _print_source_records(applicant_id, target_field)
+    if not records:
         return False
 
-    pdf_content = pdf_parts[0] if len(pdf_parts) == 1 else _merge_pdf_bytes(pdf_parts)
+    pdf_content = _print_records_pdf(records)
+    if not pdf_content:
+        return False
 
     # Saved against the newest source record, same file name the cloud
     # Server Scripts use for it.
@@ -6880,6 +6932,13 @@ def check_field_interview_attachments(
         else:
             result["missing"].append(label)
             result["items"].append({"field": field, "label": label, "status": "missing"})
+
+    # Offline test: listed only when a result exists, never "missing".
+    if _print_source_records(application_id, _OFFLINE_TEST_FIELD):
+        result["generated"].append(_OFFLINE_TEST_LABEL)
+        result["items"].append(
+            {"field": _OFFLINE_TEST_FIELD, "label": _OFFLINE_TEST_LABEL, "status": "generated"}
+        )
 
     result["items"].extend(_optional_attachment_items(application_id, fields, frf_values))
     return result
