@@ -1203,6 +1203,9 @@ def _field_feedback_sender(organizer_email):
     return _outgoing_sender(None)
 
 
+_ARP_FP3_FIELD = "arp_fp3feedback"
+
+
 def _field_auto_attach_fields(interview_round, applicant_role, department=None):
     """
     Field Registration Form attach fields auto-attached to a Field
@@ -1298,7 +1301,11 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
     # Previous year's feedback goes with every round; empty ones are skipped.
     meta = frappe.get_meta("Field Registration Form")
     previous = [f for f in _FRF_PREVIOUS_FEEDBACK_LABELS if meta.has_field(f)]
-    return base + feedback + merit + previous
+    # ARP candidates: the FP3 feedback upload goes with every round.
+    arp = []
+    if "associate resource person" in f"{role_raw} {dept_raw}" and meta.has_field(_ARP_FP3_FIELD):
+        arp.append(_ARP_FP3_FIELD)
+    return base + feedback + arp + merit + previous
 
 
 def _upsert_candidate_calendar_event(
@@ -6466,6 +6473,7 @@ def _send_field_feedback_submitted_email(feedback_doc):
 # Human-readable names for the Field Registration Form attach fields that
 # _field_auto_attach_fields can send, shown in the "missing PDFs" popup.
 _FRF_ATTACH_LABELS = {
+    "arp_fp3feedback": "ARP FP3 Feedback",
     "resume_upload": "Resume",
     "application_forms": "Application Form",
     "self_declaration": "Self Declaration",
@@ -6869,6 +6877,13 @@ def check_field_interview_attachments(
         if field in _FRF_PREVIOUS_FEEDBACK_LABELS:
             if current_ok:
                 label = _FRF_PREVIOUS_FEEDBACK_LABELS[field]
+                result["ok"].append(label)
+                result["items"].append({"field": field, "label": label, "status": "ok"})
+            continue
+
+        # Uploaded by hand: listed only when present, never "missing".
+        if field == _ARP_FP3_FIELD:
+            if current_ok:
                 result["ok"].append(label)
                 result["items"].append({"field": field, "label": label, "status": "ok"})
             continue
