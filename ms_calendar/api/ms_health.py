@@ -213,6 +213,35 @@ def _health_feedback_url(interview_round, application_id, applicants_name, role=
     )
 
 
+def _is_health_centre_visit(schedule_name, application_id):
+    """True for the Health Centre Visit round: that invite carries only the
+    applicant's Resume. Reads the schedule's own round first, then the
+    applicant's current status."""
+    interview_round = (
+        frappe.db.get_value("Health Interview Schedule", schedule_name, "interview_round")
+        if schedule_name
+        else None
+    ) or (
+        frappe.db.get_value(_application_doctype(), application_id, "application_status")
+        if application_id
+        else None
+    )
+    return str(interview_round or "").strip() == "Visit"
+
+
+def _health_documents_line(schedule_name, application_id):
+    """The "Documents" paragraph of the interviewer mail — must match what
+    _document_attachment_paths actually attaches."""
+    if _is_health_centre_visit(schedule_name, application_id):
+        text = "Resume is attached to this invite."
+    else:
+        text = (
+            "Resume, Application form, and Feedback from earlier "
+            "discussions (if any) are attached to this invite."
+        )
+    return f"<p><strong>Documents:</strong> {text}</p>"
+
+
 def _document_attachment_paths(application_id, schedule_name=None, role=None):
     """Real file URLs for the applicant's own Resume, Application form,
     and combined Feedback PDF — passed to _attach_files_to_event() so
@@ -221,10 +250,15 @@ def _document_attachment_paths(application_id, schedule_name=None, role=None):
     used to point at the same three documents. (The fourth Documents
     line, "Feedback form to share your views", stays a link — it's a
     live web form to fill in, not a document that exists as a file.)
-    The Final Round invite also gets the Self Declaration PDF."""
+    The Final Round invite also gets the Self Declaration PDF.
+    The Health Centre Visit invite gets the Resume only."""
     if not application_id:
         return []
     doctype = _application_doctype()
+    if _is_health_centre_visit(schedule_name, application_id):
+        resume_field = _APPLICATION_RESUME_FIELD.get(doctype, "resume")
+        resume = frappe.db.get_value(doctype, application_id, resume_field)
+        return [resume] if resume else []
     fields = [
         f
         for f in (
@@ -1065,8 +1099,7 @@ def create_interview_event(
     {mode_html}
     {meeting_room_html}
     {comments_html}
-    <p><strong>Documents:</strong> Resume, Application form, and Feedback from earlier
-    discussions (if any) are attached to this invite.</p>
+    {_health_documents_line(name, application_id)}
     {feedback_link_html}
     <p>Kindly reach out to us if you have any questions.</p>
     <p>Regards,<br>People Function<br>Azim Premji Foundation</p>
@@ -1383,8 +1416,7 @@ def update_interview_event(
     {mode_html}
     {meeting_room_html}
     {comments_html}
-    <p><strong>Documents:</strong> Resume, Application form, and Feedback from earlier
-    discussions (if any) are attached to this invite.</p>
+    {_health_documents_line(name, application_id)}
     {feedback_link_html}
     <p>Kindly reach out to us if you have any questions.</p>
     <p>Regards,<br>People Function<br>Azim Premji Foundation</p>
