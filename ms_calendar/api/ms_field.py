@@ -145,6 +145,16 @@ _HEALTH_FEEDBACK_URLS = {
 }
 
 
+# Grants: same flow as Health, but with its own three web forms (2026-12-30).
+_GRANTS_FEEDBACK_URLS = {
+    **_HEALTH_FEEDBACK_URLS,
+    "recruiter round": "https://pathways.azimpremjifoundation.org/grants-recruitment-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
+    "functional round": "https://pathways.azimpremjifoundation.org/grants-functional-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
+    "leader round-1": "https://pathways.azimpremjifoundation.org/grants-final-round-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
+    "leader round-2": "https://pathways.azimpremjifoundation.org/grants-final-round-feedback-form/new?app_id={app_id}&applicant_name={applicant_name}",
+}
+
+
 def _is_health_flow_department(department):
     """True for Field departments that run the Resource Person – Health
     interview flow and its feedback forms (Recruiter → Functional →
@@ -917,7 +927,8 @@ def _resolve_field_feedback_url(
             )
 
     elif _is_health:
-        _tmpl = _HEALTH_FEEDBACK_URLS.get(_round_norm, "")
+        _urls = _GRANTS_FEEDBACK_URLS if "grants" in _dept_raw else _HEALTH_FEEDBACK_URLS
+        _tmpl = _urls.get(_round_norm, "")
         if _tmpl:
             feedback_url = _tmpl.format(app_id=_app_q, applicant_name=_name_q)
 
@@ -1192,6 +1203,9 @@ def _field_feedback_sender(organizer_email):
     return _outgoing_sender(None)
 
 
+_ARP_FP3_FIELD = "arp_fp3feedback"
+
+
 def _field_auto_attach_fields(interview_round, applicant_role, department=None):
     """
     Field Registration Form attach fields auto-attached to a Field
@@ -1287,7 +1301,11 @@ def _field_auto_attach_fields(interview_round, applicant_role, department=None):
     # Previous year's feedback goes with every round; empty ones are skipped.
     meta = frappe.get_meta("Field Registration Form")
     previous = [f for f in _FRF_PREVIOUS_FEEDBACK_LABELS if meta.has_field(f)]
-    return base + feedback + merit + previous
+    # ARP candidates: the FP3 feedback upload goes with every round.
+    arp = []
+    if "associate resource person" in f"{role_raw} {dept_raw}" and meta.has_field(_ARP_FP3_FIELD):
+        arp.append(_ARP_FP3_FIELD)
+    return base + feedback + arp + merit + previous
 
 
 def _upsert_candidate_calendar_event(
@@ -2183,6 +2201,22 @@ def create_interview_event(
             frappe.log_error(
                 title="Interview Auto-Attach Error",
                 message=f"Auto-attach from SRF failed for {application_id}: {e}"[:2000],
+            )
+
+        # Offline test result: no attach field, so printed from its record.
+        try:
+            _excluded = frappe.parse_json(exclude_attach_fields) if exclude_attach_fields else []
+            if _OFFLINE_TEST_FIELD not in _excluded:
+                _records = _print_source_records(application_id, _OFFLINE_TEST_FIELD)
+                _pdf = _print_records_pdf(_records) if _records else None
+                if _pdf:
+                    final_files.append(
+                        (f"{application_id}_offline_test_result.pdf", base64.b64encode(_pdf).decode())
+                    )
+        except Exception as e:
+            frappe.log_error(
+                title="Interview Auto-Attach Error",
+                message=f"Offline test result failed for {application_id}: {e}\n{frappe.get_traceback()}"[:2000],
             )
 
     # ----------------------------------------
@@ -6439,6 +6473,7 @@ def _send_field_feedback_submitted_email(feedback_doc):
 # Human-readable names for the Field Registration Form attach fields that
 # _field_auto_attach_fields can send, shown in the "missing PDFs" popup.
 _FRF_ATTACH_LABELS = {
+    "arp_fp3feedback": "ARP FP3 Feedback",
     "resume_upload": "Resume",
     "application_forms": "Application Form",
     "self_declaration": "Self Declaration",
@@ -6506,14 +6541,25 @@ _FRF_PRINT_SOURCES = {
     "application_forms": [
         ("Field Application Form", "Field Application Form", "{applicant_id}_application_form.pdf", 0),
         ("ARP Application Form", "Standard", "{applicant_id}_application_form.pdf", 0),
+        ("Foundation Application Form", "Foundation Application Form",
+         "{applicant_id}_application_form_{name}.pdf", 1),
     ],
     "self_declaration": [
         ("Field Self Declaration", "Standard", "{applicant_id}_self_declaration.pdf", 0),
+        ("Foundation Self Declaration Form", "Foundation Self Declaration - Ruled",
+         "{applicant_id}_self_declaration_{name}.pdf", 1),
     ],
     "filed_merit_track_test": [
         ("Field MeritTrac Test Result", "Standard", "{applicant_id}_{name}_field_test_result.pdf", 1),
     ],
+    # No attach field on the Registration Form: printed straight into the invite.
+    "offline_test_result": [
+        ("Field Offline Result", "Standard", "{applicant_id}_{name}_offline_test_result.pdf", 1),
+    ],
 }
+
+_OFFLINE_TEST_FIELD = "offline_test_result"
+_OFFLINE_TEST_LABEL = "Offline Test Result"
 
 
 def _frf_attachment_ok(web_path):
@@ -6587,29 +6633,38 @@ def _print_source_records(applicant_id, target_field):
     for doctype, print_format, filename_tmpl, is_private in _FRF_PRINT_SOURCES.get(target_field, []):
         if not _source_doctype_usable(doctype):
             continue
-        for row in frappe.get_all(
-            doctype,
-            filters={"applicant_id": applicant_id},
-            fields=["name", "creation"],
-            order_by="creation asc",
-        ):
+        filters = {"applicant_id": applicant_id}
+        # The Foundation forms are shared by every unit.
+        if frappe.get_meta(doctype).has_field("source_form"):
+            filters["source_form"] = "Field Registration Form"
+        fields = ["name", "creation", "owner"]
+        if frappe.get_meta(doctype).has_field("source_application"):
+            fields.append("source_application")
+        if doctype == "Field Offline Result":
+            filters["test"] = ["!=", "Absent"]
+        for row in frappe.get_all(doctype, filters=filters, fields=fields, order_by="creation asc"):
+            if _is_copy_of_old_form(doctype, row):
+                continue
             records.append((row.creation, doctype, row.name, print_format, filename_tmpl, is_private))
     records.sort(key=lambda r: r[0])
     return records
 
 
-def _regenerate_print_pdf_for_field(applicant_id, target_field, records=None):
+def _is_copy_of_old_form(doctype, row):
     """
-    Rebuild an application form / self declaration / MeritTrac PDF from its
-    source record(s). When the applicant has more than one record (e.g. two
-    Self Declarations, or a Field + an ARP Application Form) every one is
-    printed and merged into ONE PDF, oldest first.
+    Old Field forms were copied into the Foundation forms (15/16 Dec 2026).
+    The original is already a source, so printing the copy would repeat it.
     """
-    if records is None:
-        records = _print_source_records(applicant_id, target_field)
-    if not records:
-        return False
+    if doctype == "Foundation Application Form":
+        return bool(row.get("source_application"))
+    if doctype == "Foundation Self Declaration Form":
+        return (row.get("owner") == "mercy.selvanayagi@azimpremjifoundation.org"
+                and str(row.get("creation")) < "2026-12-17")
+    return False
 
+
+def _print_records_pdf(records):
+    """One PDF (bytes) of every record in _print_source_records, or None."""
     pdf_parts = []
     for _creation, doctype, name, print_format, _tmpl, _private in records:
         if not frappe.db.exists("Print Format", print_format):
@@ -6631,9 +6686,25 @@ def _regenerate_print_pdf_for_field(applicant_id, target_field, records=None):
             pdf_parts.append(pdf_data)
 
     if not pdf_parts:
+        return None
+    return pdf_parts[0] if len(pdf_parts) == 1 else _merge_pdf_bytes(pdf_parts)
+
+
+def _regenerate_print_pdf_for_field(applicant_id, target_field, records=None):
+    """
+    Rebuild an application form / self declaration / MeritTrac PDF from its
+    source record(s). When the applicant has more than one record (e.g. two
+    Self Declarations, or a Field + an ARP Application Form) every one is
+    printed and merged into ONE PDF, oldest first.
+    """
+    if records is None:
+        records = _print_source_records(applicant_id, target_field)
+    if not records:
         return False
 
-    pdf_content = pdf_parts[0] if len(pdf_parts) == 1 else _merge_pdf_bytes(pdf_parts)
+    pdf_content = _print_records_pdf(records)
+    if not pdf_content:
+        return False
 
     # Saved against the newest source record, same file name the cloud
     # Server Scripts use for it.
@@ -6810,6 +6881,13 @@ def check_field_interview_attachments(
                 result["items"].append({"field": field, "label": label, "status": "ok"})
             continue
 
+        # Uploaded by hand: listed only when present, never "missing".
+        if field == _ARP_FP3_FIELD:
+            if current_ok:
+                result["ok"].append(label)
+                result["items"].append({"field": field, "label": label, "status": "ok"})
+            continue
+
         # Resume can't be generated, but the CV attached on the schedule
         # form itself goes out with the invite too.
         if field == "resume_upload":
@@ -6869,6 +6947,13 @@ def check_field_interview_attachments(
         else:
             result["missing"].append(label)
             result["items"].append({"field": field, "label": label, "status": "missing"})
+
+    # Offline test: listed only when a result exists, never "missing".
+    if _print_source_records(application_id, _OFFLINE_TEST_FIELD):
+        result["generated"].append(_OFFLINE_TEST_LABEL)
+        result["items"].append(
+            {"field": _OFFLINE_TEST_FIELD, "label": _OFFLINE_TEST_LABEL, "status": "generated"}
+        )
 
     result["items"].extend(_optional_attachment_items(application_id, fields, frf_values))
     return result

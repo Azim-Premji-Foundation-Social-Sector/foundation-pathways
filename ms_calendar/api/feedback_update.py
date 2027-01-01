@@ -108,6 +108,7 @@ def _known_routes():
         ms_field._EDUCATION_FEEDBACK_URLS,
         ms_field._LIVELIHOOD_FEEDBACK_URLS,
         ms_field._HEALTH_FEEDBACK_URLS,
+        ms_field._GRANTS_FEEDBACK_URLS,
         ms_field._ENABLER_FEEDBACK_URLS,
     ):
         for url in m.values():
@@ -130,7 +131,9 @@ def _web_form_route(doctype, department):
     def score(route):
         r = route.lower()
         s = 0
-        # "Grants - Field" uses the Health (Resource Person – Health) forms.
+        # "Grants - Field" has its own forms; Health's are the fallback.
+        if "grants" in r:
+            s += 5 if "grants" in dept else -5
         for words, key in ((("health", "grants"), "health"), (("livelihood",), "livelihood"), (("enabler",), "enablers")):
             if key in r:
                 s += 4 if any(w in dept for w in words) else -4
